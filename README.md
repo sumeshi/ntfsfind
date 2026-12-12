@@ -208,11 +208,10 @@ $ ntfsfind ./HyperVM/Disk_0.avhdx '.*\.evtx'
 
 `ntfsfind` can search a VMware VM directory, VMX or VMSD directly, including a specific snapshot and virtual disk.
 
-Keep one VM per directory and use matching basenames for its VMX and VMSD.
-If a folder contains multiple VMs, specify a VMX or VMSD explicitly. The
-locked ntfsdump 3.3.5 backend may still select an unrelated partner. In that
-case ntfsfind stops before opening any disk and lists the candidates. Isolate
-the matching pair and its disks in their own folder to continue.
+In a folder containing multiple VMs, specify a VMX or VMSD explicitly.
+The ntfsdump backend pairs files with the same basename, for example
+`B.vmx` and `B.vmsd`. Ambiguous directories report the candidate filenames
+before opening any disk.
 
 List the snapshots and disks first:
 
@@ -254,8 +253,9 @@ deleted records. Opening a deleted path can extract a newer file with the same
 name. The CLI warns on stderr if any text result is deleted.
 
 To pass the matching MFT entry number, sequence number, allocation state and
-stream name, use the dedicated format with a version of ntfsdump that supports
-`--from-ntfsfind`. The pinned ntfsdump 3.3.5 lacks this option.
+stream name, use the dedicated format with `ntfsdump --from-ntfsfind`.
+Installing the ntfsfind Python package also installs ntfsdump 3.4.0.
+If using standalone binaries, check that your ntfsdump supports this option.
 
 ```bash
 ntfsfind --deleted-only --files-only --output-format ntfsdump image.raw '\.evtx$' \
@@ -342,6 +342,13 @@ for record in records:
 Install Python 3.13 or 3.14 and `uv==0.12.23`, then run `uv sync --locked` and
 `uv run --locked pytest`. Linux source builds require a C compiler and Python
 development headers. The tests download and verify a small public NTFS sample.
+
+When updating both projects, release ntfsdump first. Once its wheel and
+source distribution are available on PyPI, update the exact version in
+`pyproject.toml`, run `uv lock --upgrade-package ntfsdump`, then run
+`uv sync --locked` and `uv run --locked pytest`. The integration tests pass
+search results to the installed ntfsdump CLI. Commit the updated lockfile
+with the dependency change before tagging ntfsfind.
 
 For Docker, run `docker build -t ntfsfind .` and
 `docker compose run --rm app /data/sample.raw '.*\.evtx'`.

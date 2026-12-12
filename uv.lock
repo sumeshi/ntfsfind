@@ -435,7 +435,7 @@ wheels = [
 
 [[package]]
 name = "ntfsdump"
-version = "3.3.5"
+version = "3.4.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "libewf-python" },
@@ -443,9 +443,9 @@ dependencies = [
     { name = "libvmdk-python" },
     { name = "pytsk3" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/a4/2c/eb3a3e3f107c0c5b015e485d074295fb0a3e4460a1a573b832e7dfbae16b/ntfsdump-3.3.5.tar.gz", hash = "sha256:8b6ad3a194560d7ec1ca5ee00bac8684e4fff02c49f969336932357e010584b9", size = 118182, upload-time = "2026-11-01T06:56:39.522Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/a0/e6/9d1a7061d34997d2598e7da3737af4724a7cc52cff8827c9d075e50c0a79/ntfsdump-3.4.0.tar.gz", hash = "sha256:a1a0f8de6f452fe0c051a702952c14209f4d74fb1e7b295f3e44c737eba5e29d", size = 124846, upload-time = "2026-12-12T05:01:42.083Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/44/f0/12d5a158673149bb159f5d47971ca5de1c60d6a31846b38720374441cd91/ntfsdump-3.3.5-py3-none-any.whl", hash = "sha256:2d79522ff4a3ca533d03d51fb1ed163da7947ae0edfed91bf04aca5aacfa47a1", size = 36561, upload-time = "2026-11-01T06:56:38.493Z" },
+    { url = "https://files.pythonhosted.org/packages/3e/91/4320d89c5577ef5da3db7d15884b8c51b8ef8459c4f3a050ee51378906fe/ntfsdump-3.4.0-py3-none-any.whl", hash = "sha256:9117154d9bb78c57a56b24d31f2d9a2ffec686f3964e4676c3f3d3932c656aea", size = 41205, upload-time = "2026-12-12T05:01:41.055Z" },
 ]
 
 [[package]]
@@ -469,7 +469,7 @@ dev = [
 [package.metadata]
 requires-dist = [
     { name = "mft", specifier = "==0.10.0" },
-    { name = "ntfsdump", specifier = "==3.3.5" },
+    { name = "ntfsdump", specifier = "==3.4.0" },
 ]
 
 [package.metadata.requires-dev]

@@ -2,6 +2,8 @@
 
 import json
 import struct
+import subprocess
+import sys
 
 import pytest
 
@@ -80,6 +82,27 @@ def test_named_data_stream_reference(ntfs_sample):
             stream_name="$J",
         )
     ]
+
+
+def test_installed_ntfsdump_reads_search_results(ntfs_sample, tmp_path, capsys):
+    # Exercise the installed CLI to catch incompatible pins or protocol changes.
+    assert cli.main([str(ntfs_sample), QUERY, "--output-format", "ntfsdump"]) == 0
+    result = subprocess.run(
+        [
+            sys.executable,
+            "-m",
+            "ntfsdump",
+            "--from-ntfsfind",
+            "-o",
+            str(tmp_path),
+            str(ntfs_sample),
+        ],
+        input=capsys.readouterr().out,
+        capture_output=True,
+        text=True,
+    )
+    assert result.returncode == 0, result.stderr
+    assert (tmp_path / PATH.lstrip("/")).read_bytes() == b"file_1"
 
 
 @pytest.mark.parametrize(

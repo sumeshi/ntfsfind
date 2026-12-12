@@ -1,7 +1,6 @@
 import pytest
 
 from ntfsdump.errors import NtfsDumpError
-from ntfsdump.sources import SourceResolver
 from ntfsfind import core
 from ntfsfind.cli import main
 
@@ -93,15 +92,12 @@ def test_explicit_vm_never_lists_another_disk(
     multiple_vms, capsys, filename, options, expected
 ):
     path = multiple_vms / filename
-    vm = SourceResolver().resolve(path).vm
     result = main([str(path), "--list-disks", *options])
     captured = capsys.readouterr()
-    if vm.vmx_path.stem != vm.vmsd_path.stem:
-        # Legacy backends cannot reliably select the matching VM.
-        assert result == 1 and "Ambiguous VMware metadata" in captured.err
-        assert not captured.out
-    else:
-        assert result == 0 and expected in captured.out
+    assert result == 0, captured.err
+    assert expected in captured.out
+    assert "A-current.vmdk" not in captured.out
+    assert "A-snapshot.vmdk" not in captured.out
 
 
 @pytest.mark.parametrize("snapshot", [None, "1"])
@@ -124,3 +120,16 @@ def test_metadata_never_selects_loose_current_disk(tmp_path, capsys, metadata):
     result = capsys.readouterr()
     assert not result.out
     assert result.err
+
+
+def test_duplicate_snapshot_uid_is_rejected(tmp_path, capsys):
+    source = make_vm(
+        tmp_path,
+        'snapshot0.numDisks = "1"\nsnapshot0.disk0.fileName = "old.vmdk"\n'
+        'snapshot1.uid = "1"\nsnapshot1.numDisks = "1"\n'
+        'snapshot1.disk0.fileName = "new.vmdk"\n',
+    )
+    assert main([str(source), "--list-disks", "--snapshot", "1"]) == 1
+    captured = capsys.readouterr()
+    assert not captured.out
+    assert "Snapshot ID 1 is ambiguous" in captured.err

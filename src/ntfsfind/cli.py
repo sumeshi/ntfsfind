@@ -11,7 +11,7 @@ from ntfsdump.formats.vmdk import probe_media_size
 from ntfsdump.sources import SourceResolver, VmwareSource
 from ntfsdump.vmware import NO_DISKS_MESSAGE, NO_SNAPSHOT_METADATA_MESSAGE
 from ntfsfind.core import ntfsfind
-from ntfsfind.snapshots import validate_vmware_source
+from ntfsfind.snapshots import validate_selected_snapshot
 
 _EPILOG = """\
 examples:
@@ -434,14 +434,12 @@ def main(argv: Optional[Iterable[str]] = None) -> int:
                 disk=args.disk,
             )
 
-            if isinstance(resolved, VmwareSource):
-                validate_vmware_source(
-                    resolved, args.source, list_snapshots=args.list_snapshots
-                )
             if args.list_snapshots:
                 _print_snapshots(resolved)
                 return 0
             if args.list_disks:
+                if isinstance(resolved, VmwareSource):
+                    validate_selected_snapshot(resolved, args.snapshot)
                 _print_disks(resolved)
                 return 0
 

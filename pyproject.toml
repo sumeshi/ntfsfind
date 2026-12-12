@@ -10,7 +10,7 @@ authors = [
 requires-python = ">=3.13"
 
 dependencies = [
-    "ntfsdump==3.3.5",
+    "ntfsdump==3.4.0",
     "mft==0.10.0",
 ]
 
@@ -20,6 +20,9 @@ build-backend = "hatchling.build"
 
 [tool.hatch.version]
 path = "src/ntfsfind/__about__.py"
+
+[tool.uv]
+cache-keys = [{ file = "pyproject.toml" }, { file = "src/ntfsfind/__about__.py" }]
 
 [project.urls]
 Homepage = "https://github.com/sumeshi/ntfsfind"
