@@ -2,6 +2,7 @@
 
 from datetime import datetime, timezone
 from types import SimpleNamespace
+from unittest.mock import patch
 
 import pytest
 from ntfsdump.errors import NtfsDumpError
@@ -300,6 +301,14 @@ def test_normalize_path_keeps_existing_leading_slash():
 def test_normalize_path_dot_and_unknown():
     assert normalize_path(".") == "/."
     assert normalize_path("[UNKNOWN]") == "/[UNKNOWN]"
+
+
+@pytest.mark.parametrize("entry_id", [0, 42, None])
+def test_iter_records_reads_each_entry_attributes_once(entry_id):
+    entry = FakeEntry(full_path="/file", entry_id=entry_id)
+    with patch.object(entry, "attributes", wraps=entry.attributes) as read_attributes:
+        assert [record.path for record in iter_records([entry])] == ["/file"]
+        read_attributes.assert_called_once_with()
 
 
 def test_iter_records_yields_base_then_named_attributes_in_order():

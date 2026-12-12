@@ -486,6 +486,7 @@ def iter_records(
     merged_attrs = _merge_extension_attributes(
         entries, attrs_by_id, attribute_list_values, raw_attribute_ids
     )
+    del attrs_by_id
     resolved_paths = _resolved_parent_paths(entries, merged_attrs)
     parents = {}
     for entry in entries:
@@ -493,12 +494,11 @@ def iter_records(
         if entry_id is not None:
             tokens = _flags_from(entry, "flags", entry_flags=True)
             parents[entry_id] = (
-                resolved_paths.get(
-                    entry_id, normalize_path(getattr(entry, "full_path", ""))
-                ),
+                resolved_paths[entry_id],
                 getattr(entry, "sequence", None),
                 "INDEX_PRESENT" in tokens or "SPECIAL_INDEX_PRESENT" in tokens,
             )
+    del resolved_paths
 
     for entry in entries:
         if getattr(entry, "base_entry_id", 0) or getattr(
@@ -509,9 +509,8 @@ def iter_records(
         if entry_id is None:
             attributes = list(entry.attributes())
         else:
-            attributes = merged_attrs.get(
-                entry_id, attrs_by_id.get(entry_id, list(entry.attributes()))
-            )
+            # Every base record with an ID has a merged list, even if empty.
+            attributes = merged_attrs[entry_id]
         tokens = _flags_from(entry, "flags", entry_flags=True)
         allocated = "ALLOCATED" in tokens
         is_dir = "INDEX_PRESENT" in tokens or "SPECIAL_INDEX_PRESENT" in tokens
