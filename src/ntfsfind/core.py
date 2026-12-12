@@ -74,6 +74,7 @@ def find_records(
     raw_attribute_ids: Optional[
         dict[int, list[tuple[tuple[int, str, int], int]]]
     ] = None,
+    on_deleted_text: Optional[Callable[[], None]] = None,
 ) -> list[str]:
     validate_mft_layout(mft)
     parser = PyMftParser(io.BytesIO(mft))
@@ -103,6 +104,12 @@ def find_records(
             record for record in records if _record_matches(record, filters, pattern)
         ]
 
+    if (
+        output_format == "text"
+        and on_deleted_text is not None
+        and any(not record.allocated for record in matched)
+    ):
+        on_deleted_text()
     return output.format_records(matched, output_format, timestamp_source)
 
 
@@ -133,6 +140,7 @@ def ntfsfind(
     attributes=None,
     output_format: str = "text",
     verbose: bool = False,
+    on_deleted_text: Optional[Callable[[], None]] = None,
 ) -> list[str]:
     if out_mft:
         require_new_destination(Path(out_mft))
@@ -205,28 +213,14 @@ def ntfsfind(
     if search_query is None and not filters:
         return []
 
-    if not filters and output_format == "text":
-        if from_image:
-            return find_records(
-                mft_content,
-                pattern,
-                multiprocess,
-                attribute_list_values=attribute_list_values,
-                raw_attribute_ids=raw_attribute_ids or None,
-            )
-        return find_records(mft_content, pattern, multiprocess)
-
-    if from_image:
-        return find_records(
-            mft_content,
-            pattern,
-            multiprocess,
-            filters,
-            output_format,
-            timestamp_source,
-            attribute_list_values,
-            raw_attribute_ids or None,
-        )
     return find_records(
-        mft_content, pattern, multiprocess, filters, output_format, timestamp_source
+        mft_content,
+        pattern,
+        multiprocess,
+        filters=filters,
+        output_format=output_format,
+        timestamp_source=timestamp_source,
+        attribute_list_values=attribute_list_values if from_image else None,
+        raw_attribute_ids=raw_attribute_ids or None,
+        on_deleted_text=on_deleted_text,
     )

@@ -28,6 +28,7 @@ class Record:
     is_data_stream: bool = False
     ads: tuple[str, ...] = ()
     hard_link_count: int = 0
+    sequence: Optional[int] = None
 
     def stream_timestamp(
         self, source: str
@@ -560,7 +561,11 @@ def iter_records(
             base = Record(
                 path=base_path,
                 base_path=base_path,
-                entry_id=getattr(entry, "entry_id", 0) or 0,
+                entry_id=entry_id or 0,
+                # The legacy ID fallback must never become a reference to $MFT.
+                sequence=(
+                    getattr(entry, "sequence", None) if entry_id is not None else None
+                ),
                 allocated=allocated,
                 is_dir=is_dir,
                 size=size,

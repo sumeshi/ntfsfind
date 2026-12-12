@@ -4,6 +4,7 @@ import json
 from datetime import datetime
 from typing import Any, Optional, Sequence
 
+from ntfsdump.errors import NtfsDumpError
 from ntfsfind.record import Record
 
 _ATTR_ORDER = (
@@ -45,6 +46,38 @@ def align_table(rows: Sequence[Sequence[str]]) -> list[str]:
 
 def render_text(records: Sequence[Record]) -> list[str]:
     return [record.path for record in records]
+
+
+def render_ntfsdump(records: Sequence[Record]) -> list[str]:
+    """Pass exact file or named $DATA references to ntfsdump over stdin."""
+    lines = []
+    for record in records:
+        if record.sequence is None:
+            raise NtfsDumpError(f"Missing MFT reference for {record.path!r}.")
+        if record.stream_name is None and record.is_dir:
+            raise NtfsDumpError(
+                f"Cannot extract a directory by MFT reference: {record.path!r}. "
+                "Use --files-only or select a specific data stream."
+            )
+        if record.stream_name is not None and not record.is_data_stream:
+            raise NtfsDumpError(
+                f"Not a $DATA stream: {record.path!r}. "
+                "Narrow the search or use --ads-only for named data streams."
+            )
+        # ASCII escapes preserve control characters and non-ASCII names even
+        # when the producer and consumer use different console encodings.
+        lines.append(
+            json.dumps(
+                {
+                    "path": record.path,
+                    "entry_id": record.entry_id,
+                    "sequence": record.sequence,
+                    "allocated": record.allocated,
+                    "stream_name": record.stream_name,
+                }
+            )
+        )
+    return lines
 
 
 def _isoformat(value: Optional[datetime]) -> Optional[str]:
@@ -185,6 +218,8 @@ def format_records(
 ) -> list[str]:
     if output_format == "text":
         return render_text(records)
+    if output_format == "ntfsdump":
+        return render_ntfsdump(records)
     if output_format == "json":
         return render_json(records)
     if output_format == "csv":

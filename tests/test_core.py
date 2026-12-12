@@ -134,7 +134,7 @@ def test_ntfsfind_fixed_strings_escapes_dot(tmp_path, monkeypatch):
     source.write_bytes(b"FILE" + b"\x00" * 64)
     captured = {}
 
-    def fake_find_records(mft, pattern, multiprocess):
+    def fake_find_records(mft, pattern, multiprocess, **kwargs):
         captured["pattern"] = pattern
         return []
 
@@ -152,7 +152,7 @@ def test_ntfsfind_ignore_case_sets_flag(tmp_path, monkeypatch):
     source.write_bytes(b"FILE" + b"\x00" * 64)
     captured = {}
 
-    def fake_find_records(mft, pattern, multiprocess):
+    def fake_find_records(mft, pattern, multiprocess, **kwargs):
         captured["pattern"] = pattern
         return []
 
@@ -311,7 +311,7 @@ def test_ntfsfind_filter_only_uses_full_call(tmp_path, monkeypatch):
     captured = {}
 
     def fake_find_records(
-        mft, pattern, multiprocess, filters, output_format, timestamp_source
+        mft, pattern, multiprocess, filters, output_format, timestamp_source, **kwargs
     ):
         captured["pattern"] = pattern
         captured["filters"] = filters

@@ -55,7 +55,8 @@ examples:
       render an aligned table for human review.
 
 note:
-  Only 'text' (default) is valid when piping paths into ntfsdump.
+  Use --output-format ntfsdump with ntfsdump --from-ntfsfind to pass MFT references.
+  For path-only pipes, use --allocated-only. Deleted paths may name other files.
   Use 'json' or 'csv' for structured output, and 'table' for human review.
 """
 
@@ -266,10 +267,10 @@ def create_parser() -> argparse.ArgumentParser:
         "--output-format",
         type=str,
         default="text",
-        choices=["text", "json", "csv", "table"],
+        choices=["text", "json", "csv", "table", "ntfsdump"],
         help=(
-            "output format: 'text' (default, paths for piping), 'json', "
-            "'csv', or 'table' (human review)."
+            "output format: 'text' (default, paths only), 'json', 'csv', "
+            "'table' (human review), or 'ntfsdump' (file and ADS references)."
         ),
     )
 
@@ -368,6 +369,15 @@ def _print_disks(resolved) -> None:
     _print_table(rows)
 
 
+def _warn_deleted_text() -> None:
+    print(
+        "Warning: results include deleted records. Piping paths to ntfsdump "
+        "may extract a different file with the same name. Use --allocated-only "
+        "or pipe --output-format ntfsdump to ntfsdump --from-ntfsfind.",
+        file=sys.stderr,
+    )
+
+
 def main(argv: Optional[Iterable[str]] = None) -> int:
     parser = create_parser()
     args = parser.parse_args(argv)
@@ -380,6 +390,9 @@ def main(argv: Optional[Iterable[str]] = None) -> int:
 
     if args.ads_only and args.no_ads:
         parser.error("--ads-only and --no-ads cannot be used together")
+
+    if args.verbose and args.output_format == "ntfsdump":
+        parser.error("--verbose cannot be used with --output-format ntfsdump")
 
     has_filter = any(
         (
@@ -459,6 +472,7 @@ def main(argv: Optional[Iterable[str]] = None) -> int:
             attributes=args.attributes,
             output_format=args.output_format,
             verbose=args.verbose,
+            on_deleted_text=_warn_deleted_text,
         )
         if found_records:
             rendered = "\n".join(found_records)

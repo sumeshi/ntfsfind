@@ -23,7 +23,7 @@ It can also read a VMware VM directory, VMX or VMSD directly, including snapshot
 - **VMware Support**: Read a VMware VM directory, VMX or VMSD directly, including snapshots and multiple virtual disks.
 - **Regex Queries**: Search file paths with regular expressions. Partial matching is used by default, similar to `grep`.
 - **Metadata Filtering**: Narrow the search by extension, path prefix, size, timestamps, entry state (allocated/deleted, file/directory, ADS) and file attributes. Filters combine with the regex query and each other using AND.
-- **Output Formats**: Render matches as pipe-friendly text, JSON Lines, CSV, or a human-readable table.
+- **Output Formats**: Render matches as paths, JSON Lines, CSV, a human-readable table, or file references for `ntfsdump`.
 - **Alternate Data Streams (ADS)**: Find hidden alternate data streams.
 - **CLI and Python Module**: Use it from the command line or integrate it into your own automation tools.
 
@@ -101,7 +101,7 @@ vm.vmsd
 - `--files-only` / `--dirs-only`: Restrict to files or directories (mutually exclusive).
 - `--ads-only` / `--no-ads`: Restrict to records with or without alternate data streams (mutually exclusive).
 - `--attributes`: Comma-separated `FILE_ATTRIBUTE_*` names such as `hidden,system,readonly`; all listed attributes must be present (AND).
-- `--output-format`: `text` (default; one path per line, pipe-friendly), `json` (JSON Lines), `csv`, or `table` (human-readable, sorted by entry id).
+- `--output-format`: `text` (one path per line by default), `json` (JSON Lines), `csv`, `table` (human-readable, sorted by entry id), or `ntfsdump` (MFT references for extraction).
 - `--multiprocess`, `-m`: Enable multiprocessing for the operation.
 - `--verbose`, `-v`: Show backend progress lines (e.g. `[analyze] ...`) on stdout. Suppressed by default because ntfsfind's stdout is consumed as a path list when piped into `ntfsdump`; only use `--verbose` when you are reading the output yourself.
 - `--out-mft`: Export the parsed `$MFT` raw bytes to a new file path. Existing files are never overwritten.
@@ -242,14 +242,32 @@ $ ntfsfind ./WindowsVM -s 5 -d 1 '.*\.evtx'
 
 #### Working with ntfsdump
 
-When combined with [ntfsdump](https://github.com/sumeshi/ntfsdump), matching files can be dumped directly from the image via standard input.
-The two tools share the same piped path format, so they remain compatible even when their version numbers differ (e.g. `ntfsfind` 3.3.x works with `ntfsdump` 3.3.x).
+For a path-only pipe to [ntfsdump](https://github.com/sumeshi/ntfsdump), restrict
+matches to allocated files. This also works with older versions of ntfsdump.
 
 ```bash
-$ ntfsfind ./path/to/imagefile.raw '.*\.evtx' | ntfsdump -o ./dump ./path/to/imagefile.raw
+ntfsfind --allocated-only --files-only image.raw '\.evtx$' | ntfsdump -o ./dump image.raw
 ```
 
-Piping requires the default `--output-format text` (one path per line). The `json`, `csv` and `table` formats are **not** valid ntfsdump input.
+**A path alone cannot identify a deleted record.** By default, searches include
+deleted records. Opening a deleted path can extract a newer file with the same
+name. The CLI warns on stderr if any text result is deleted.
+
+To pass the matching MFT entry number, sequence number, allocation state and
+stream name, use the dedicated format with a version of ntfsdump that supports
+`--from-ntfsfind`. The pinned ntfsdump 3.3.5 lacks this option.
+
+```bash
+ntfsfind --deleted-only --files-only --output-format ntfsdump image.raw '\.evtx$' \
+  | ntfsdump --from-ntfsfind -o ./dump image.raw
+```
+
+Use the same image, volume, disk and snapshot on both sides. MFT references are
+local to a volume. Deleted data may already have been overwritten. This format
+accepts files and named `$DATA` streams, including streams on directories. A
+directory or a named non-data attribute stops the command before any references
+are printed. Use `--ads-only` to select named data streams. Keep `--verbose` off
+when piping. The general `json`, `csv` and `table` formats are for analysis.
 
 
 ### Python Module
@@ -283,7 +301,7 @@ from ntfsfind import ntfsfind
 # ads_only: bool = False
 # no_ads: bool = False
 # attributes: Optional[str] = None     # comma-separated, e.g. "hidden,system"
-# output_format: str = "text"          # "text", "json", "csv" or "table"
+# output_format: str = "text"          # "text", "json", "csv", "table", "ntfsdump"
 # -> List[str]
 
 records = ntfsfind(
