@@ -17,7 +17,7 @@ from ntfsfind.image import read_image_mft
 from ntfsfind.mft_validation import validate_mft_layout
 from ntfsfind.raw_attributes import attribute_id_signatures
 from ntfsfind.record import Record, iter_records
-from ntfsfind.snapshots import validate_selected_snapshot
+from ntfsfind.snapshots import validate_vmware_source
 
 
 def is_mft_file(path: Union[str, Path]) -> bool:
@@ -164,12 +164,17 @@ def ntfsfind(
         query = re.escape(search_query) if fixed_strings else search_query
         pattern = re.compile(query, re.IGNORECASE) if ignore_case else re.compile(query)
 
-    if snapshot is not None:
+    path_hint = Path(source)
+    if (
+        snapshot is not None
+        or path_hint.is_dir()
+        or path_hint.suffix.lower() in (".vmx", ".vmsd")
+    ):
         resolved = SourceResolver().resolve(
             source, image_format=image_format, snapshot=snapshot, disk=disk
         )
         if isinstance(resolved, VmwareSource):
-            validate_selected_snapshot(resolved, snapshot)
+            validate_vmware_source(resolved, source)
 
     needs_search = search_query is not None or bool(filters)
     attribute_list_values: dict[tuple[int, int], bytes] | None = (

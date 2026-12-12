@@ -1,6 +1,7 @@
 import pytest
 
 from ntfsdump.errors import NtfsDumpError
+from ntfsdump.sources import SourceResolver
 from ntfsfind import core
 from ntfsfind.cli import main
 
@@ -57,3 +58,69 @@ def test_incomplete_snapshot_is_rejected_before_opening_image(
         NtfsDumpError, match="Disk metadata was not found for snapshot 1"
     ):
         core.ntfsfind(source, search_query=".", snapshot="1")
+
+
+@pytest.fixture
+def multiple_vms(tmp_path):
+    for name in ("A", "B"):
+        (tmp_path / f"{name}.vmx").write_text(
+            f'scsi0:0.fileName = "{name}-current.vmdk"\n'
+        )
+        (tmp_path / f"{name}.vmsd").write_text(
+            f'snapshot.numSnapshots = "1"\nsnapshot0.uid = "1"\n'
+            f'snapshot0.displayName = "{name}-snapshot"\nsnapshot0.numDisks = "1"\n'
+            f'snapshot0.disk0.fileName = "{name}-snapshot.vmdk"\n'
+        )
+    return tmp_path
+
+
+@pytest.mark.parametrize("action", ["--list-disks", "--list-snapshots"])
+def test_multiple_vms_require_disambiguation(multiple_vms, capsys, action):
+    assert main([str(multiple_vms), action]) == 1
+    result = capsys.readouterr()
+    assert not result.out
+    assert "A.vmx" in result.err and "B.vmx" in result.err
+
+
+@pytest.mark.parametrize(
+    "filename,options,expected",
+    [
+        ("B.vmx", ["--snapshot", "1"], "B-snapshot.vmdk"),
+        ("B.vmsd", [], "B-current.vmdk"),
+    ],
+)
+def test_explicit_vm_never_lists_another_disk(
+    multiple_vms, capsys, filename, options, expected
+):
+    path = multiple_vms / filename
+    vm = SourceResolver().resolve(path).vm
+    result = main([str(path), "--list-disks", *options])
+    captured = capsys.readouterr()
+    if vm.vmx_path.stem != vm.vmsd_path.stem:
+        # Legacy backends cannot reliably select the matching VM.
+        assert result == 1 and "Ambiguous VMware metadata" in captured.err
+        assert not captured.out
+    else:
+        assert result == 0 and expected in captured.out
+
+
+@pytest.mark.parametrize("snapshot", [None, "1"])
+def test_ambiguous_vm_search_fails_before_opening_image(
+    multiple_vms, monkeypatch, snapshot
+):
+    def unexpected_image(*args, **kwargs):
+        pytest.fail("An ambiguous source must not open a disk")
+
+    monkeypatch.setattr(core, "ImageFile", unexpected_image)
+    with pytest.raises(NtfsDumpError, match="Ambiguous VMware metadata"):
+        core.ntfsfind(multiple_vms, search_query=".", snapshot=snapshot)
+
+
+@pytest.mark.parametrize("metadata", ["vm.vmx", "vm.vmsd"])
+def test_metadata_never_selects_loose_current_disk(tmp_path, capsys, metadata):
+    (tmp_path / metadata).write_text("")
+    (tmp_path / "other.vmdk").write_bytes(b"# Disk DescriptorFile\n")
+    assert main([str(tmp_path), "--list-disks"]) == 1
+    result = capsys.readouterr()
+    assert not result.out
+    assert result.err

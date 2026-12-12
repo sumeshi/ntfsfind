@@ -208,6 +208,12 @@ $ ntfsfind ./HyperVM/Disk_0.avhdx '.*\.evtx'
 
 `ntfsfind` can search a VMware VM directory, VMX or VMSD directly, including a specific snapshot and virtual disk.
 
+Keep one VM per directory and use matching basenames for its VMX and VMSD.
+If a folder contains multiple VMs, specify a VMX or VMSD explicitly. The
+locked ntfsdump 3.3.5 backend may still select an unrelated partner. In that
+case ntfsfind stops before opening any disk and lists the candidates. Isolate
+the matching pair and its disks in their own folder to continue.
+
 List the snapshots and disks first:
 
 ```bash

@@ -1,9 +1,49 @@
-"""Validate explicit snapshot requests with older ntfsdump backends too."""
+"""Validate VMware metadata with older ntfsdump backends too."""
 
 import re
+from pathlib import Path
 
 from ntfsdump.errors import NtfsDumpError
 from ntfsdump.sources import VmwareSource
+from ntfsdump.vmware import parse_vmx
+
+
+def validate_vmware_source(
+    source: VmwareSource, requested: str | Path, *, list_snapshots: bool = False
+) -> None:
+    """Reject cross-VM pairing and loose disk fallback in ntfsdump 3.3.5."""
+    vm = source.vm
+    selected = {p for p in (vm.vmx_path, vm.vmsd_path) if p is not None}
+    if selected:
+        path = Path(requested)
+        candidates = sorted(
+            p
+            for p in vm.directory.iterdir()
+            if p.suffix.lower() in (".vmx", ".vmsd") and p.is_file()
+        )
+        # A directory must identify exactly one VM. An explicit file fixes
+        # the basename, but an older backend may have paired it with another.
+        expected = set(candidates)
+        if not path.is_dir():
+            expected = {path} | {
+                p
+                for p in candidates
+                if p.stem == path.stem and p.suffix.lower() != path.suffix.lower()
+            }
+        if selected != expected or len({p.stem for p in selected}) != 1:
+            raise NtfsDumpError(
+                "Ambiguous VMware metadata: "
+                + ", ".join(p.name for p in candidates)
+                + ". Isolate the matching VMX and VMSD in one directory."
+            )
+        if not list_snapshots and source.snapshot is None and vm.disks:
+            if vm.vmx_path is None or not parse_vmx(vm.vmx_path):
+                raise NtfsDumpError(
+                    "No current disk is configured in the VMX. "
+                    "Specify a VMDK directly or select a snapshot."
+                )
+    if not list_snapshots:
+        validate_selected_snapshot(source, source.snapshot)
 
 
 def validate_selected_snapshot(source: VmwareSource, snapshot_id: str | None) -> None:
