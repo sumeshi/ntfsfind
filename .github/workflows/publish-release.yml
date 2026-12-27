@@ -15,8 +15,8 @@ jobs:
   version:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v6
-      - uses: actions/setup-python@v6
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: '3.13'
       - name: Check tag matches package version
@@ -46,8 +46,8 @@ jobs:
             extension: ''
     runs-on: ${{ matrix.os }}
     steps:
-      - uses: actions/checkout@v6
-      - uses: actions/setup-python@v6
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: '3.13'
       - name: Install Linux build prerequisites
@@ -55,7 +55,7 @@ jobs:
         run: sudo apt-get update && sudo apt-get install -y patchelf
       - name: Install locked dependencies
         run: |
-          python -m pip install uv==0.12.23
+          python -m pip install uv==0.13.9
           uv sync --locked
       - name: Build standalone binary
         run: uv run --locked python -m nuitka --standalone --onefile --follow-imports --include-distribution-metadata=ntfsfind -o ntfsfind${{ matrix.extension }} --output-dir=dist --assume-yes-for-downloads src/ntfsfind/cli.py
@@ -76,7 +76,7 @@ jobs:
           cp -r dist/third-party-licenses dist/stage/
           cd dist/stage
           python -m zipfile -c ../ntfsfind-${{ matrix.platform }}-x64-$RELEASE_TAG.zip ntfsfind${{ matrix.extension }} third-party-licenses/
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: binary-${{ matrix.platform }}
           path: dist/ntfsfind-${{ matrix.platform }}-x64-*.zip
@@ -85,16 +85,16 @@ jobs:
     needs: tests
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v6
-      - uses: actions/setup-python@v6
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: '3.13'
-      - run: python -m pip install uv==0.12.23
+      - run: python -m pip install uv==0.13.9
       - name: Check lockfile and build package
         run: |
           uv lock --check
           uv build
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: python-package
           path: dist/*
@@ -105,25 +105,25 @@ jobs:
     permissions:
       contents: write
     steps:
-      - uses: actions/setup-python@v6
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: '3.13'
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: python-package
           path: dist
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           pattern: binary-*
           path: binaries
           merge-multiple: true
-      - run: python -m pip install uv==0.12.23
+      - run: python -m pip install uv==0.13.9
       - name: Publish Python package
         env:
           UV_PUBLISH_TOKEN: ${{ secrets.PYPI_TOKEN }}
         run: uv publish --check-url https://pypi.org/simple/
       - name: Publish complete binary release
-        uses: softprops/action-gh-release@v2
+        uses: softprops/action-gh-release@4b16ca36ffa01f3b44351ceb81325d21f48602d5 # v3.1.1
         with:
           tag_name: ${{ github.ref_name }}
           files: binaries/*.zip

@@ -1,6 +1,7 @@
 """Read MFT data from NTFS volumes using the installed ntfsdump backend."""
 
 from contextlib import suppress
+from io import BytesIO
 from pathlib import Path
 from typing import Any, Callable
 
@@ -178,21 +179,22 @@ def _read_mft(filesystem) -> bytes:
     if file.info.meta is None:
         raise NtfsDumpError("MFT metadata was not found for /$MFT")
     size = file.info.meta.size
-    content = bytearray()
-    while len(content) < size:
-        chunk = file.read_random(len(content), min(1024 * 1024, size - len(content)))
+    content = BytesIO()
+    while (offset := content.tell()) < size:
+        chunk = file.read_random(offset, min(1024 * 1024, size - offset))
         if not chunk:
             raise NtfsDumpError(
-                f"Unexpected EOF while reading /$MFT: read {len(content)} of {size} bytes."
+                f"Unexpected EOF while reading /$MFT: read {offset} of {size} bytes."
             )
-        content.extend(chunk)
-    return bytes(content)
+        content.write(chunk)
+    return content.getvalue()
 
 
 def _read_nonresident_attribute_lists(filesystem, mft, values) -> None:
     """Read nonresident $ATTRIBUTE_LIST values before closing the image."""
-    sequences = record_sequences(mft)
-    for record_id, lists in nonresident_attribute_lists(mft).items():
+    external = nonresident_attribute_lists(mft)
+    sequences = record_sequences(mft, list(external))
+    for record_id, lists in external.items():
         entry = filesystem.open_meta(record_id)
         meta = getattr(getattr(entry, "info", None), "meta", None)
         if meta is None or getattr(meta, "seq", None) != sequences.get(record_id):

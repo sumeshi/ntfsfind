@@ -2,7 +2,7 @@ import csv
 import io
 import json
 from datetime import datetime
-from typing import Any, Optional, Sequence
+from typing import Any, Iterable, Optional, Sequence
 
 from ntfsdump.errors import NtfsDumpError
 from ntfsfind.record import Record
@@ -44,11 +44,11 @@ def align_table(rows: Sequence[Sequence[str]]) -> list[str]:
     return lines
 
 
-def render_text(records: Sequence[Record]) -> list[str]:
+def render_text(records: Iterable[Record]) -> list[str]:
     return [record.path for record in records]
 
 
-def render_ntfsdump(records: Sequence[Record]) -> list[str]:
+def render_ntfsdump(records: Iterable[Record]) -> list[str]:
     """Pass exact file or named $DATA references to ntfsdump over stdin."""
     lines = []
     for record in records:
@@ -93,7 +93,7 @@ def _timestamp_dict(record: Record, source: str) -> dict[str, Optional[str]]:
     }
 
 
-def render_json(records: Sequence[Record]) -> list[str]:
+def render_json(records: Iterable[Record]) -> list[str]:
     lines = []
     for record in records:
         payload = {
@@ -127,7 +127,7 @@ def _csv_row(values: Sequence[Any]) -> str:
     return buffer.getvalue()[:-2]
 
 
-def render_csv(records: Sequence[Record]) -> list[str]:
+def render_csv(records: Iterable[Record]) -> list[str]:
     rows = [
         _csv_row(
             [
@@ -191,7 +191,7 @@ def _format_timestamp(value: Optional[datetime]) -> str:
 
 
 def render_table_rows(
-    records: Sequence[Record], timestamp_source: str = "si"
+    records: Iterable[Record], timestamp_source: str = "si"
 ) -> list[list[str]]:
     header = ["ENTRY", "STATE", "SIZE", "CREATED", "MODIFIED", "ATTR", "PATH"]
     rows: list[list[str]] = [header]
@@ -212,7 +212,7 @@ def render_table_rows(
 
 
 def format_records(
-    records: Sequence[Record],
+    records: Iterable[Record],
     output_format: str = "text",
     timestamp_source: str = "si",
 ) -> list[str]:

@@ -78,6 +78,22 @@ def _attributes(record: bytes) -> list[tuple[AttributeSignature, int, bool, int]
     return result
 
 
+def record_attribute_ids(mft: bytes, record_id: int) -> list[AttributeIdentity] | None:
+    """Validate a requested FILE slot before using its raw attribute IDs."""
+    if len(mft) < 32:
+        return None
+    record_size = struct.unpack_from("<I", mft, 28)[0]
+    if record_size < 512 or len(mft) % record_size or record_id < 0:
+        return None
+    start = record_id * record_size
+    try:
+        attrs = _attributes(mft[start : start + record_size])
+    except NtfsDumpError:
+        # A damaged slot cannot pass raw-ID validation.
+        return None
+    return [(signature, attr_id) for signature, attr_id, _, _ in attrs] or None
+
+
 def attribute_id_signatures(mft: bytes) -> dict[int, list[AttributeIdentity]]:
     """Return raw attribute IDs keyed by record, preserving FILE attribute order."""
     if len(mft) < 32:
@@ -85,19 +101,11 @@ def attribute_id_signatures(mft: bytes) -> dict[int, list[AttributeIdentity]]:
     record_size = struct.unpack_from("<I", mft, 28)[0]
     if record_size < 512 or len(mft) % record_size:
         return {}
-    result = {}
-    for record_id, start in enumerate(range(0, len(mft), record_size)):
-        try:
-            attrs = _attributes(mft[start : start + record_size])
-        except NtfsDumpError:
-            # A damaged unrelated slot should not prevent searching the rest of
-            # the MFT. References to this slot cannot pass raw-ID validation.
-            continue
-        if attrs:
-            result[record_id] = [
-                (signature, attr_id) for signature, attr_id, _, _ in attrs
-            ]
-    return result
+    return {
+        number: ids
+        for number in range(len(mft) // record_size)
+        if (ids := record_attribute_ids(mft, number))
+    }
 
 
 def nonresident_attribute_lists(mft: bytes) -> dict[int, list[tuple[int, int, int]]]:
@@ -123,7 +131,7 @@ def nonresident_attribute_lists(mft: bytes) -> dict[int, list[tuple[int, int, in
     return result
 
 
-def record_sequences(mft: bytes) -> dict[int, int]:
+def record_sequences(mft: bytes, record_ids: list[int] | None = None) -> dict[int, int]:
     """Return sequence numbers from FILE slots with valid raw attribute headers."""
     if len(mft) < 32:
         return {}
@@ -131,7 +139,9 @@ def record_sequences(mft: bytes) -> dict[int, int]:
     if record_size < 512 or len(mft) % record_size:
         return {}
     result = {}
-    for record_id, start in enumerate(range(0, len(mft), record_size)):
+    slots = range(len(mft) // record_size) if record_ids is None else record_ids
+    for record_id in slots:
+        start = record_id * record_size
         record = mft[start : start + record_size]
         try:
             _attributes(record)

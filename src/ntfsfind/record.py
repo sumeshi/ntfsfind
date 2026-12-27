@@ -2,12 +2,16 @@ import re
 from collections import Counter
 from dataclasses import dataclass, replace
 from datetime import datetime
-from typing import Any, Iterable, Iterator, Optional
+from functools import lru_cache
+from typing import Any, Callable, Iterable, Iterator, Optional
 
 from ntfsdump.errors import NtfsDumpError
+from ntfsfind.raw_attributes import AttributeIdentity
+
+AttributeLookup = Callable[[int], list[AttributeIdentity] | None]
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, slots=True)
 class Record:
     path: str
     base_path: str
@@ -71,8 +75,8 @@ _FILE_ATTRIBUTE_BITS = {
 _NUMERIC_FLAG_RE = re.compile(r"^(?:0[xX][0-9a-fA-F]+|\d+)$")
 
 
-def _expand_numeric_flags(token: str, is_entry_flags: bool) -> tuple[str, ...]:
-    value = int(token, 16) if token.lower().startswith("0x") else int(token)
+@lru_cache(maxsize=256)
+def _expand_numeric_flags(value: int, is_entry_flags: bool) -> tuple[str, ...]:
     if value == 0:
         return ()
     bits = _ENTRY_FLAG_BITS if is_entry_flags else _FILE_ATTRIBUTE_BITS
@@ -89,6 +93,9 @@ def parse_flag_tokens(value: Any, *, entry_flags: bool = False) -> tuple[str, ..
     if isinstance(value, (tuple, list, set, frozenset)):
         return tuple(str(item) for item in value if str(item))
 
+    if type(value) is int and value >= 0:
+        return _expand_numeric_flags(value, entry_flags)
+
     text = str(value)
     is_entry_flags = entry_flags or text.startswith("EntryFlags")
     if "(" in text:
@@ -101,7 +108,8 @@ def parse_flag_tokens(value: Any, *, entry_flags: bool = False) -> tuple[str, ..
         if not part or part == "empty":
             continue
         if _NUMERIC_FLAG_RE.match(part):
-            tokens.extend(_expand_numeric_flags(part, is_entry_flags))
+            number = int(part, 16) if part.lower().startswith("0x") else int(part)
+            tokens.extend(_expand_numeric_flags(number, is_entry_flags))
         else:
             tokens.append(part)
     return tuple(tokens)
@@ -183,9 +191,12 @@ def _filename_paths(
             continue
         name = content.name
         parent = parents.get(parent_id) if isinstance(parent_id, int) else None
-        original = normalize_path(getattr(entry, "full_path", ""))
         if name == "." and parent_id == getattr(entry, "entry_id", None):
-            path = "/" if getattr(entry, "entry_id", None) == 5 else original
+            path = (
+                "/"
+                if parent_id == 5
+                else normalize_path(getattr(entry, "full_path", ""))
+            )
         elif parent is not None:
             parent_path, sequence, is_dir = parent
             expected = getattr(content, "parent_entry_sequence", None)
@@ -195,14 +206,14 @@ def _filename_paths(
                 path = parent_path.rstrip("/") + "/" + name
             else:
                 path = "/[UNKNOWN]/" + name
-        elif original.startswith("/[UNKNOWN]/"):
+        else:
+            original = normalize_path(getattr(entry, "full_path", ""))
             path = (
                 original
-                if original.rsplit("/", 1)[-1] == name
+                if original.startswith("/[UNKNOWN]/")
+                and original.rsplit("/", 1)[-1] == name
                 else "/[UNKNOWN]/" + name
             )
-        else:
-            path = "/[UNKNOWN]/" + name
         if path not in seen:
             seen.add(path)
             yield path, content
@@ -211,17 +222,24 @@ def _filename_paths(
 def _attribute_list_references(
     attributes: list,
     attribute_list_values: dict[tuple[int, int], bytes] | None = None,
-    raw_attribute_ids: dict[int, list[tuple[tuple[int, str, int], int]]] | None = None,
+    lookup: AttributeLookup | None = None,
     record_id: int | None = None,
 ) -> list[tuple[int, int, int, int, str, int]]:
     """Read list references, using image-backed values for nonresident lists."""
     references = []
-    ids = _attribute_ids_for_record(attributes, record_id, raw_attribute_ids)
+    ids = None
     for attribute in attributes:
         if getattr(attribute, "type_code", None) != 32:
             continue
         raw = getattr(attribute, "raw_value", None) or b""
         if not raw and not getattr(attribute, "is_resident", True):
+            if ids is None:
+                headers = (
+                    lookup(record_id)
+                    if lookup is not None and record_id is not None
+                    else None
+                )
+                ids = _attribute_ids_for_record(attributes, headers)
             attr_id = ids.get(id(attribute))
             raw = (
                 attribute_list_values.get((record_id, attr_id), b"")
@@ -270,11 +288,10 @@ def _attribute_list_references(
     return references
 
 
-def _attribute_ids_for_record(attributes, record_id, raw_attribute_ids):
+def _attribute_ids_for_record(attributes, raw):
     """Correlate parser attributes to raw header IDs by exact NTFS signature."""
-    if record_id is None or raw_attribute_ids is None:
+    if not raw:
         return {}
-    raw = raw_attribute_ids.get(record_id, ())
     by_signature: dict[tuple[int, str, int], list[int]] = {}
     for signature, attr_id in raw:
         by_signature.setdefault(signature, []).append(attr_id)
@@ -304,106 +321,116 @@ def _attribute_ids_for_record(attributes, record_id, raw_attribute_ids):
     return result
 
 
-def _merge_extension_attributes(
-    entries: list,
-    attrs_by_id: dict[int, list],
-    attribute_list_values: dict[tuple[int, int], bytes] | None = None,
-    raw_attribute_ids: dict[int, list[tuple[tuple[int, str, int], int]]] | None = None,
-) -> dict[int, list]:
-    """Attach only attributes named by a base record's valid ATTRIBUTE_LIST."""
-    merged = {}
-    entry_by_id = {getattr(entry, "entry_id", None): entry for entry in entries}
-    for entry in entries:
-        entry_id = getattr(entry, "entry_id", None)
-        base_id = getattr(entry, "base_entry_id", 0)
-        if entry_id is None or base_id or getattr(entry, "base_entry_sequence", 0):
+def _data_size(attribute: Any, *, default_vcn: int | None = None) -> int | None:
+    # Attribute data_size describes the MFT structure, not the stream.
+    # Continuation extents have no independent logical size.
+    content = getattr(attribute, "attribute_content", None)
+    data = getattr(content, "data", None)
+    if isinstance(data, (bytes, bytearray)):
+        return len(data)
+    if getattr(content, "vcn_first", default_vcn) == 0:
+        return getattr(content, "file_size", None)
+    return None
+
+
+def _merged_attributes(
+    entry: Any,
+    extensions: dict[int, Any],
+    extension_attrs: dict[int, list],
+    attribute_list_values: dict[tuple[int, int], bytes] | None,
+    lookup: AttributeLookup | None,
+) -> tuple[list, int | None]:
+    """Join checked extensions and retain the base-only size fallback."""
+    base_attrs = list(entry.attributes())
+    entry_id = getattr(entry, "entry_id", None)
+    fallback = getattr(entry, "file_size", None)
+    if entry_id is None:
+        return base_attrs, fallback
+    references = _attribute_list_references(
+        base_attrs, attribute_list_values, lookup, entry_id
+    )
+    if references and fallback is not None:
+        # mft >= 0.11 can include an extension in entry.file_size even if its
+        # attribute ID or sequence fails our checks. Preserve the old fallback
+        # (first local DATA size, or zero) before adding verified attributes.
+        local = next((a for a in base_attrs if _is_data_attribute(a)), None)
+        fallback = _data_size(local) if local is not None else 0
+    for code, target_id, sequence, lowest_vcn, name, attr_id in references:
+        if target_id == entry_id:
             continue
-        base_attrs = list(attrs_by_id[entry_id])
-        references = _attribute_list_references(
-            base_attrs, attribute_list_values, raw_attribute_ids, entry_id
-        )
-        for code, target_id, sequence, lowest_vcn, name, attr_id in references:
-            if target_id == entry_id:
-                continue
-            target = entry_by_id.get(target_id)
+        target = extensions.get(target_id)
+        if (
+            target is None
+            or not getattr(target, "valid_fixup", True)
+            or getattr(target, "base_entry_id", 0) != entry_id
+            or getattr(target, "base_entry_sequence", None)
+            != getattr(entry, "sequence", None)
+            or getattr(target, "sequence", None) != sequence
+        ):
+            continue
+        raw = lookup(target_id) if lookup is not None else None
+        if lookup is not None and raw is None:
+            raise NtfsDumpError(
+                "Cannot verify a referenced extension attribute ID because "
+                f"MFT record {target_id} has no valid raw attribute headers."
+            )
+        target_attrs = extension_attrs[target_id]
+        target_attr_ids = _attribute_ids_for_record(target_attrs, raw)
+        for attribute in target_attrs:
             if (
-                target is None
-                or not getattr(target, "valid_fixup", True)
-                or getattr(target, "base_entry_id", 0) != entry_id
-                or getattr(target, "base_entry_sequence", None)
-                != getattr(entry, "sequence", None)
-                or getattr(target, "sequence", None) != sequence
-            ):
-                continue
-            if raw_attribute_ids is not None and target_id not in raw_attribute_ids:
-                raise NtfsDumpError(
-                    "Cannot verify a referenced extension attribute ID because "
-                    f"MFT record {target_id} has no valid raw attribute headers."
+                getattr(attribute, "type_code", None) == code
+                and getattr(attribute, "name", "") == name
+                and getattr(
+                    getattr(attribute, "attribute_content", None),
+                    "vcn_first",
+                    0,
                 )
-            target_attrs = attrs_by_id.get(target_id, ())
-            target_attr_ids = _attribute_ids_for_record(
-                target_attrs, target_id, raw_attribute_ids
-            )
-            for attribute in target_attrs:
-                if (
-                    getattr(attribute, "type_code", None) == code
-                    and getattr(attribute, "name", "") == name
-                    and getattr(
-                        getattr(attribute, "attribute_content", None),
-                        "vcn_first",
-                        0,
-                    )
-                    == lowest_vcn
-                    and (
-                        raw_attribute_ids is None
-                        or target_attr_ids.get(id(attribute)) == attr_id
-                    )
-                ):
-                    base_attrs.append(attribute)
-        # Keep every filename (each can describe a hard link), while keeping
-        # one DATA attribute per name. Prefer VCN zero so a continuation
-        # record cannot create a duplicate stream path or fake size.
-        chosen: dict[tuple[Any, Any], Any] = {}
-        for attribute in base_attrs:
-            key = (
-                getattr(attribute, "type_code", None),
-                getattr(attribute, "name", ""),
-            )
-            if not _is_data_attribute(attribute):
-                continue
-            current = chosen.get(key)
-            vcn = getattr(getattr(attribute, "attribute_content", None), "vcn_first", 0)
-            current_vcn = (
-                getattr(getattr(current, "attribute_content", None), "vcn_first", 0)
-                if current is not None
-                else None
-            )
-            if current is None or (vcn == 0 and current_vcn != 0):
-                chosen[key] = attribute
-        merged[entry_id] = [
-            attribute
-            for attribute in base_attrs
-            if not _is_data_attribute(attribute)
-            or chosen.get(
-                (getattr(attribute, "type_code", None), getattr(attribute, "name", ""))
-            )
-            is attribute
-        ]
-    return merged
+                == lowest_vcn
+                and (lookup is None or target_attr_ids.get(id(attribute)) == attr_id)
+            ):
+                base_attrs.append(attribute)
+    # Keep every filename (each can describe a hard link), while keeping
+    # one DATA attribute per name. Prefer VCN zero so a continuation
+    # record cannot create a duplicate stream path or fake size.
+    chosen: dict[tuple[Any, Any], Any] = {}
+    for attribute in base_attrs:
+        if not _is_data_attribute(attribute):
+            continue
+        key = (getattr(attribute, "type_code", None), getattr(attribute, "name", ""))
+        current = chosen.get(key)
+        if current is None:
+            chosen[key] = attribute
+            continue
+        vcn = getattr(getattr(attribute, "attribute_content", None), "vcn_first", 0)
+        current_vcn = getattr(
+            getattr(current, "attribute_content", None), "vcn_first", 0
+        )
+        if vcn == 0 and current_vcn != 0:
+            chosen[key] = attribute
+    merged = [
+        attribute
+        for attribute in base_attrs
+        if not _is_data_attribute(attribute)
+        or chosen.get(
+            (getattr(attribute, "type_code", None), getattr(attribute, "name", ""))
+        )
+        is attribute
+    ]
+    return merged, fallback
 
 
 def _resolved_parent_paths(
-    entries: list, attrs_by_id: dict[int, list]
+    by_id: dict[int, Any], attrs_by_id: dict[int, tuple[list, int | None]]
 ) -> dict[int, str]:
     """Resolve directory paths through sequence-checked FILE_NAME ancestry."""
-    by_id = {getattr(entry, "entry_id", None): entry for entry in entries}
     links = {}
     for entry_id in by_id:
         if entry_id is None:
             continue
+        attributes, _ = attrs_by_id.get(entry_id, ([], None))
         candidates = [
             getattr(attribute, "attribute_content", None)
-            for attribute in attrs_by_id.get(entry_id, ())
+            for attribute in attributes
             if getattr(attribute, "type_code", None) == 48
             or getattr(attribute, "type_name", None) == "FileName"
         ]
@@ -441,21 +468,13 @@ def _resolved_parent_paths(
                 break
             names.append(name)
             parent_id = getattr(content, "parent_entry_id", None)
+            if parent_id is None:
+                missing = True
+                break
             parent = by_id.get(parent_id)
             expected = getattr(content, "parent_entry_sequence", None)
-            parent_tokens = (
-                _flags_from(parent, "flags", entry_flags=True) if parent else ()
-            )
-            if (
-                parent is None
-                or (
-                    expected is not None
-                    and getattr(parent, "sequence", None) != expected
-                )
-                or not (
-                    "INDEX_PRESENT" in parent_tokens
-                    or "SPECIAL_INDEX_PRESENT" in parent_tokens
-                )
+            if parent is None or (
+                expected is not None and getattr(parent, "sequence", None) != expected
             ):
                 missing = True
                 break
@@ -470,48 +489,72 @@ def _resolved_parent_paths(
     return paths
 
 
+def _is_extension(entry: Any) -> bool:
+    return bool(
+        getattr(entry, "base_entry_id", 0) or getattr(entry, "base_entry_sequence", 0)
+    )
+
+
 def iter_records(
-    entries: Iterable[Any],
+    entries: Iterable[Any] | Callable[[], Iterable[Any]],
     *,
     attribute_list_values: dict[tuple[int, int], bytes] | None = None,
-    raw_attribute_ids: dict[int, list[tuple[tuple[int, str, int], int]]] | None = None,
+    raw_attribute_ids: dict[int, list[AttributeIdentity]] | None = None,
+    lookup: AttributeLookup | None = None,
 ) -> Iterator[Record]:
-    # Parent records can occur after the file that references them. Build a
-    # compact lookup once rather than assuming MFT entry order is directory order.
-    entries = list(entries)
-    attrs_by_id = {
-        int(entry.entry_id): list(entry.attributes())
-        for entry in entries
-        if getattr(entry, "entry_id", None) is not None
-    }
-    merged_attrs = _merge_extension_attributes(
-        entries, attrs_by_id, attribute_list_values, raw_attribute_ids
-    )
-    del attrs_by_id
-    resolved_paths = _resolved_parent_paths(entries, merged_attrs)
-    parents = {}
-    for entry in entries:
-        entry_id = getattr(entry, "entry_id", None)
-        if entry_id is not None:
-            tokens = _flags_from(entry, "flags", entry_flags=True)
-            parents[entry_id] = (
-                resolved_paths[entry_id],
-                getattr(entry, "sequence", None),
-                "INDEX_PRESENT" in tokens or "SPECIAL_INDEX_PRESENT" in tokens,
-            )
-    del resolved_paths
+    """Index directories and extensions, then emit base records in MFT order.
 
-    for entry in entries:
-        if getattr(entry, "base_entry_id", 0) or getattr(
-            entry, "base_entry_sequence", 0
-        ):
-            continue
+    The native parser can replay its immutable input without retaining every
+    file and attribute. Keep support for one-shot iterables used by callers.
+    """
+    if raw_attribute_ids is not None:
+        lookup = raw_attribute_ids.get
+    if not callable(entries):
+        entries = list(entries)
+
+    def replay() -> Iterator[Any]:
+        # Keep parser warnings at one source location across both passes.
+        yield from entries() if callable(entries) else entries
+
+    directories = {}
+    extensions = {}
+    parents: dict[int, tuple[str, Any, bool]] = {}
+    for entry in replay():
         entry_id = getattr(entry, "entry_id", None)
         if entry_id is None:
-            attributes = list(entry.attributes())
+            continue
+        if _is_extension(entry):
+            extensions[entry_id] = entry
+        tokens = _flags_from(entry, "flags", entry_flags=True)
+        if "INDEX_PRESENT" in tokens or "SPECIAL_INDEX_PRESENT" in tokens:
+            directories[entry_id] = entry
         else:
-            # Every base record with an ID has a merged list, even if empty.
-            attributes = merged_attrs[entry_id]
+            # Distinguish invalid parents from missing records. Only the
+            # latter may preserve an existing [UNKNOWN] path from the parser.
+            parents[entry_id] = ("", None, False)
+
+    extension_attrs = {key: list(item.attributes()) for key, item in extensions.items()}
+    directory_attrs = {
+        key: _merged_attributes(
+            item, extensions, extension_attrs, attribute_list_values, lookup
+        )
+        for key, item in directories.items()
+        if key not in extensions
+    }
+    for key, path in _resolved_parent_paths(directories, directory_attrs).items():
+        parents[key] = (path, getattr(directories[key], "sequence", None), True)
+    del directories
+
+    for entry in replay():
+        if _is_extension(entry):
+            continue
+        entry_id = getattr(entry, "entry_id", None)
+        if entry_id in directory_attrs:
+            attributes, fallback = directory_attrs[entry_id]
+        else:
+            attributes, fallback = _merged_attributes(
+                entry, extensions, extension_attrs, attribute_list_values, lookup
+            )
         tokens = _flags_from(entry, "flags", entry_flags=True)
         allocated = "ALLOCATED" in tokens
         is_dir = "INDEX_PRESENT" in tokens or "SPECIAL_INDEX_PRESENT" in tokens
@@ -526,27 +569,14 @@ def iter_records(
                 if stream_name:
                     ads.append(stream_name)
 
-        # NOTE: attribute ``data_size`` is the length of the MFT attribute
-        # record (structure size), NOT the real data size (e.g. $MFT's $DATA
-        # reports 72 while the real file is 262144 bytes), so it must never
-        # be used as a size source. A joined unnamed $DATA value is the best
-        # size source, with entry.file_size and $FILE_NAME as fallbacks.
         size = None
         for attribute in attributes:
-            if not _is_data_attribute(attribute):
-                continue
-            if getattr(attribute, "name", None):
-                continue
-            content = getattr(attribute, "attribute_content", None)
-            content_data = getattr(content, "data", None)
-            if isinstance(content_data, (bytes, bytearray)):
-                size = len(content_data)
-            elif getattr(content, "vcn_first", 0) == 0:
-                size = getattr(content, "file_size", None)
-            if size is not None:
-                break
+            if _is_data_attribute(attribute) and not getattr(attribute, "name", None):
+                size = _data_size(attribute, default_vcn=0)
+                if size is not None:
+                    break
         if size is None:
-            size = getattr(entry, "file_size", None)
+            size = fallback
         if size is None and fn_content is not None:
             size = getattr(fn_content, "logical_size", None)
 
@@ -588,20 +618,10 @@ def iter_records(
                 stream_name = getattr(attribute, "name", "")
                 if not stream_name:
                     continue
-                # Resident bytes give the stream size directly. Non-resident
-                # sizes are valid only in the first extent (VCN 0); continuation
-                # records must not contribute their undefined size fields.
-                stream_size = None
-                content = getattr(attribute, "attribute_content", None)
-                content_data = getattr(content, "data", None)
-                if isinstance(content_data, (bytes, bytearray)):
-                    stream_size = len(content_data)
-                elif getattr(content, "vcn_first", None) == 0:
-                    stream_size = getattr(content, "file_size", None)
                 yield replace(
                     base,
                     path=f"{base_path}:{stream_name}",
                     stream_name=stream_name,
                     is_data_stream=_is_data_attribute(attribute),
-                    size=stream_size,
+                    size=_data_size(attribute),
                 )

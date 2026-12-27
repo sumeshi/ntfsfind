@@ -102,7 +102,7 @@ vm.vmsd
 - `--ads-only` / `--no-ads`: Restrict to records with or without alternate data streams (mutually exclusive).
 - `--attributes`: Comma-separated `FILE_ATTRIBUTE_*` names such as `hidden,system,readonly`; all listed attributes must be present (AND).
 - `--output-format`: `text` (one path per line by default), `json` (JSON Lines), `csv`, `table` (human-readable, sorted by entry id), or `ntfsdump` (MFT references for extraction).
-- `--multiprocess`, `-m`: Enable multiprocessing for the operation.
+- `--multiprocess`, `-m`: Run filters and regex matching in worker processes. For simple searches the default single process usually uses less memory and finishes sooner.
 - `--verbose`, `-v`: Show backend progress lines (e.g. `[analyze] ...`) on stdout. Suppressed by default because ntfsfind's stdout is consumed as a path list when piped into `ntfsdump`; only use `--verbose` when you are reading the output yourself.
 - `--out-mft`: Export the parsed `$MFT` raw bytes to a new file path. Existing files are never overwritten.
 
@@ -339,16 +339,19 @@ for record in records:
 
 ## Development and releases
 
-Install Python 3.13 or 3.14 and `uv==0.12.23`, then run `uv sync --locked` and
+Install Python 3.13 or 3.14 and `uv==0.13.9`, then run `uv sync --locked` and
 `uv run --locked pytest`. Linux source builds require a C compiler and Python
 development headers. The tests download and verify a small public NTFS sample.
+See the [search benchmarks](benchmarks/README.md) for timings, peak memory use and reproduction steps.
 
 When updating both projects, release ntfsdump first. Once its wheel and
 source distribution are available on PyPI, update the exact version in
 `pyproject.toml`, run `uv lock --upgrade-package ntfsdump`, then run
 `uv sync --locked` and `uv run --locked pytest`. The integration tests pass
 search results to the installed ntfsdump CLI. Commit the updated lockfile
-with the dependency change before tagging ntfsfind.
+with the dependency change before tagging ntfsfind. If pytsk3 changes, update
+the version, source checksum and bundled license notices to match ntfsdump
+and run the notice collector before release.
 
 For Docker, run `docker build -t ntfsfind .` and
 `docker compose run --rm app /data/sample.raw '.*\.evtx'`.
@@ -392,7 +395,7 @@ The following libyal libraries are licensed under the [GNU Lesser General Public
 You may obtain, modify, and rebuild them from their upstream sources in accordance with the LGPL.
 
 - [libewf / libewf-python](https://github.com/libyal/libewf)
-  - Bundled version: [`libewf-python==20240506`](https://pypi.org/project/libewf-python/20240506/) (source: https://github.com/libyal/libewf/releases/tag/20240506)
+  - Bundled version: [`libewf-python==20260924`](https://pypi.org/project/libewf-python/20260924/) (source: https://github.com/libyal/libewf/releases/tag/20260924)
   - License text: https://github.com/libyal/libewf/blob/main/COPYING.LESSER
 - [libvhdi / libvhdi-python](https://github.com/libyal/libvhdi)
   - Bundled version: [`libvhdi-python==20260901`](https://pypi.org/project/libvhdi-python/20260901/) (source: https://github.com/libyal/libvhdi/releases/tag/20260901)
@@ -412,5 +415,5 @@ You may obtain, modify, and rebuild them from their upstream sources in accordan
 #### MIT
 
 - [pymft-rs / mft](https://github.com/omerbenamram/pymft-rs) — licensed under the [MIT License](https://opensource.org/licenses/MIT).
-  - Bundled version: [`mft==0.10.0`](https://pypi.org/project/mft/0.10.0/)
+  - Bundled version: [`mft==0.12.0`](https://pypi.org/project/mft/0.12.0/)
   - License text: https://github.com/omerbenamram/pymft-rs/blob/master/pyproject.toml

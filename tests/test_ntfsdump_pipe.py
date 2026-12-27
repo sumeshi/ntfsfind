@@ -119,7 +119,7 @@ def test_unsupported_matches_fail_without_partial_output(
 
 
 def test_directory_ads_preserves_control_characters():
-    stream = "情報\n"
+    stream = "résumé\n"
     record = Record(
         path=f"/dir:{stream}",
         base_path="/dir",

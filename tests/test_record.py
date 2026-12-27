@@ -702,3 +702,74 @@ def test_size_filter_excludes_streams_of_unknown_size():
     assert stream_record.size is None
     assert keep_small(base) is False
     assert keep_small(stream_record) is False
+
+
+def _filename(name, parent, sequence):
+    return FakeAttribute(
+        type_code=48,
+        attribute_content=SimpleNamespace(
+            name=name, parent_entry_id=parent, parent_entry_sequence=sequence
+        ),
+    )
+
+
+def test_resolved_links_do_not_read_parser_paths_or_unrelated_raw_ids():
+    class CheckedEntry(FakeEntry):
+        def __getattribute__(self, name):
+            if name == "full_path":
+                raise AssertionError("unexpected parser path lookup")
+            return super().__getattribute__(name)
+
+    def unexpected_lookup(record_id):
+        raise AssertionError(f"unexpected raw ID lookup for {record_id}")
+
+    deleted = CheckedEntry(
+        entry_id=42,
+        flags_value=0,
+        attributes=[
+            _filename("file", 50, 2),
+            _filename("alias", 5, 1),
+            _filename("stale", 50, 3),
+            _filename("invalid", 42, 1),
+        ],
+    )
+    directory = CheckedEntry(
+        entry_id=50, sequence=2, flags_value=3, attributes=[_filename("dir", 5, 1)]
+    )
+    root = CheckedEntry(
+        entry_id=5, sequence=1, flags_value=3, attributes=[_filename(".", 5, 1)]
+    )
+    records = list(
+        iter_records(lambda: iter([deleted, directory, root]), lookup=unexpected_lookup)
+    )
+    assert [record.path for record in records] == [
+        "/dir/file",
+        "/alias",
+        "/[UNKNOWN]/stale",
+        "/[UNKNOWN]/invalid",
+        "/dir",
+        "/",
+    ]
+    assert all(not record.allocated for record in records[:4])
+
+
+def test_missing_parent_keeps_only_matching_unknown_path():
+    entry = FakeEntry(
+        full_path=r"[UNKNOWN]\lost\file",
+        entry_id=10,
+        attributes=[_filename("file", 20, 1), _filename("alias", 20, 1)],
+    )
+    assert [record.path for record in iter_records(iter([entry]))] == [
+        "/[UNKNOWN]/lost/file",
+        "/[UNKNOWN]/alias",
+    ]
+
+
+def test_regular_file_attributes_are_read_only_as_records_are_consumed():
+    first, second = FakeEntry("first", entry_id=1), FakeEntry("second", entry_id=2)
+    with patch.object(second, "attributes", wraps=second.attributes) as read:
+        records = iter_records(lambda: iter([first, second]))
+        assert next(records).path == "/first"
+        read.assert_not_called()
+        assert next(records).path == "/second"
+        read.assert_called_once_with()

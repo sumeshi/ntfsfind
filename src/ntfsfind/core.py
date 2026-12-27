@@ -2,8 +2,9 @@ import io
 import re
 from concurrent.futures import ProcessPoolExecutor
 from functools import partial
+from itertools import batched, compress
 from pathlib import Path
-from typing import Callable, Generator, Optional, Sequence, Union
+from typing import Callable, Generator, Iterable, Iterator, Optional, Sequence, Union
 
 from mft import PyMftEntry, PyMftParser
 from ntfsdump.image import ImageFile
@@ -15,7 +16,7 @@ from ntfsfind.export import export_mft, require_new_destination
 from ntfsfind.filters import build_filters
 from ntfsfind.image import read_image_mft
 from ntfsfind.mft_validation import validate_mft_layout
-from ntfsfind.raw_attributes import attribute_id_signatures
+from ntfsfind.raw_attributes import AttributeIdentity, record_attribute_ids
 from ntfsfind.record import Record, iter_records
 from ntfsfind.snapshots import validate_selected_snapshot
 
@@ -53,14 +54,37 @@ def _record_matches(
     return True
 
 
-def _filter_record(
-    record: Record,
+def _path_matches(path: str, pattern: re.Pattern) -> bool:
+    return pattern.search(path) is not None
+
+
+def _matching_records(
+    records: Iterable[Record],
     filters: Sequence[Callable[[Record], bool]],
     pattern: Optional[re.Pattern],
-) -> Optional[Record]:
-    if _record_matches(record, filters, pattern):
-        return record
-    return None
+    multiprocess: bool,
+) -> Iterator[Record]:
+    if not multiprocess:
+        for record in records:
+            if _record_matches(record, filters, pattern):
+                yield record
+        return
+
+    # ProcessPoolExecutor.map eagerly consumes its input on Python 3.13.
+    # Bound outstanding work and return only flags, keeping the original
+    # records in order instead of serializing matches a second time.
+    predicate = partial(_record_matches, filters=tuple(filters), pattern=pattern)
+    with ProcessPoolExecutor() as executor:
+        for batch in batched(records, 40000):
+            if pattern is not None and not filters:
+                flags = executor.map(
+                    partial(_path_matches, pattern=pattern),
+                    (record.path for record in batch),
+                    chunksize=10000,
+                )
+            else:
+                flags = executor.map(predicate, batch, chunksize=10000)
+            yield from compress(batch, flags)
 
 
 def find_records(
@@ -71,45 +95,27 @@ def find_records(
     output_format: str = "text",
     timestamp_source: str = "si",
     attribute_list_values: Optional[dict[tuple[int, int], bytes]] = None,
-    raw_attribute_ids: Optional[
-        dict[int, list[tuple[tuple[int, str, int], int]]]
-    ] = None,
+    raw_attribute_ids: dict[int, list[AttributeIdentity]] | None = None,
     on_deleted_text: Optional[Callable[[], None]] = None,
 ) -> list[str]:
     validate_mft_layout(mft)
     parser = PyMftParser(io.BytesIO(mft))
     records = iter_records(
-        parser.entries(),
+        parser.entries,
         attribute_list_values=attribute_list_values,
-        raw_attribute_ids=(
-            raw_attribute_ids
-            if raw_attribute_ids is not None
-            else attribute_id_signatures(mft)
-        ),
+        raw_attribute_ids=raw_attribute_ids,
+        lookup=partial(record_attribute_ids, mft),
     )
-
-    if multiprocess:
-        with ProcessPoolExecutor() as executor:
-            matched = [
-                record
-                for record in executor.map(
-                    partial(_filter_record, filters=tuple(filters), pattern=pattern),
-                    records,
-                    chunksize=10000,
-                )
-                if record is not None
-            ]
-    else:
-        matched = [
-            record for record in records if _record_matches(record, filters, pattern)
-        ]
-
-    if (
-        output_format == "text"
-        and on_deleted_text is not None
-        and any(not record.allocated for record in matched)
-    ):
-        on_deleted_text()
+    matched = _matching_records(records, filters, pattern, multiprocess)
+    if output_format == "text" and on_deleted_text is not None:
+        lines = []
+        deleted = False
+        for record in matched:
+            lines.append(record.path)
+            deleted |= not record.allocated
+        if deleted:
+            on_deleted_text()
+        return lines
     return output.format_records(matched, output_format, timestamp_source)
 
 
@@ -188,9 +194,6 @@ def ntfsfind(
     attribute_list_values: dict[tuple[int, int], bytes] | None = (
         {} if needs_search else None
     )
-    raw_attribute_ids: dict[int, list[tuple[tuple[int, str, int], int]]] | None = (
-        {} if needs_search else None
-    )
     from_image = not is_mft_file(source)
     if not from_image:
         with open(source, "rb") as f:
@@ -204,7 +207,7 @@ def ntfsfind(
             snapshot=snapshot,
             disk=disk,
             attribute_list_values=attribute_list_values,
-            raw_attribute_ids=raw_attribute_ids,
+            raw_attribute_ids=None,
         )
 
     if out_mft:
@@ -221,6 +224,5 @@ def ntfsfind(
         output_format=output_format,
         timestamp_source=timestamp_source,
         attribute_list_values=attribute_list_values if from_image else None,
-        raw_attribute_ids=raw_attribute_ids or None,
         on_deleted_text=on_deleted_text,
     )

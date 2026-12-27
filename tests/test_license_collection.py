@@ -317,11 +317,11 @@ def test_unknown_empty_apache_archive_is_rejected(
 
 
 def test_pyo3_file_notice_exception_requires_exact_lock_identity_and_license(collector):
-    package = {"name": "pyo3-file", "version": "0.18.0"}
-    checksum = "a39bef38c86a2084dcad332d4fc5aeb53c0022c21ce1853e2ee27e5d8de6b19b"
+    package = {"name": "pyo3-file", "version": "0.19.0"}
+    checksum = "30d309eda2fb4cc230bfc2819b00bf85cd5977ca16280ec6684d3b1ea0ba9f5a"
     metadata = {"license": "MIT/Apache-2.0"}
     exception = collector._matching_rust_notice_exception(package, checksum, metadata)
-    assert exception["license_text"] == "rust-crates/mft-0.9.1/LICENSE-APACHE"
+    assert exception["license_text"] == "rust-crates/mft-0.12.0/LICENSE-APACHE"
     assert collector._matching_rust_notice_exception(
         package, checksum, {"license": "Apache-2.0 AND MIT"}
     ) is None
@@ -332,7 +332,7 @@ def test_mft_root_license_does_not_skip_locked_rust_notices(
     collector, tmp_path, monkeypatch
 ):
     dist = installed_distribution(tmp_path, {"LICENSE": b"Future root mft license\n"})
-    dist.version = "0.10.0"
+    dist.version = "0.12.0"
     monkeypatch.setattr(collector, "distribution", lambda name: dist)
     crate = rust_crate(
         "alpha", "1.0.0", b'[package]\nname="alpha"\nversion="1.0.0"\nlicense="MIT"\n',
@@ -362,7 +362,7 @@ def test_mft_root_license_does_not_skip_locked_rust_notices(
     assert record["notices"][0] == "LICENSE"
     assert record["rust_dependencies"]["count"] == 1
     assert "rust-crates/alpha-1.0.0/LICENSE-MIT" in record["notices"]
-    assert (tmp_path / "notices/mft-0.10.0/rust-crates/alpha-1.0.0/LICENSE-MIT").is_file()
+    assert (tmp_path / "notices/mft-0.12.0/rust-crates/alpha-1.0.0/LICENSE-MIT").is_file()
 
 
 def test_unrecognized_locked_source_blocks_collection(collector):

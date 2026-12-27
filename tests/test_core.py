@@ -179,7 +179,7 @@ def test_ntfsfind_skips_search_without_query(tmp_path, monkeypatch):
 
 
 def test_gpt_volume_description_detection():
-    # GPT desc判定 is provided by ntfsdump 3.2.0 (is_ntfs_volume_description).
+    # GPT description detection is provided by ntfsdump 3.2.0 (is_ntfs_volume_description).
     assert is_ntfs_volume_description("NTFS / exFAT (0x07)") is True
     assert is_ntfs_volume_description("Basic data partition") is True
     assert is_ntfs_volume_description("Windows Recovery Environment") is True
@@ -360,3 +360,41 @@ def test_find_records_combines_pattern_and_filters(monkeypatch):
         "/a/b/c.exe",
         "/x/y/c.exe",
     ]
+
+
+def test_regex_pool_sends_only_paths_and_keeps_order_between_batches(monkeypatch):
+    batches = []
+
+    class PathExecutor(FakeExecutorRecorder):
+        def map(self, func, iterable, chunksize=1):
+            paths = list(iterable)
+            assert all(isinstance(path, str) for path in paths)
+            batches.append(len(paths))
+            return map(func, paths)
+
+    monkeypatch.setattr(core, "ProcessPoolExecutor", PathExecutor)
+    first = Record("/first", "/first", 42, True, False, 1)
+    last = Record("/last", "/last", 43, True, False, 1)
+    skipped = Record("/skip", "/skip", 44, True, False, 1)
+    records = [first] + [skipped] * 39999 + [last]
+
+    matches = core._matching_records(records, (), re.compile("first|last"), True)
+    assert next(matches) is first
+    assert batches == [40000]
+    assert list(matches) == [last]
+    assert batches == [40000, 1]
+
+
+def test_late_search_error_does_not_publish_deleted_text_warning(monkeypatch):
+    def records(*args, **kwargs):
+        yield Record("/deleted", "/deleted", 42, False, False, 1)
+        raise NtfsDumpError("Damaged attribute list")
+
+    warnings = []
+    monkeypatch.setattr(core, "iter_records", records)
+    monkeypatch.setattr(core, "PyMftParser", _make_fake_parser([]))
+    with pytest.raises(NtfsDumpError, match="Damaged attribute list"):
+        core.find_records(
+            TEST_MFT, None, False, on_deleted_text=lambda: warnings.append(1)
+        )
+    assert not warnings

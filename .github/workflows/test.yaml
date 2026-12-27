@@ -13,13 +13,13 @@ jobs:
   windows-license-collection:
     runs-on: windows-latest
     steps:
-      - uses: actions/checkout@v6
-      - uses: actions/setup-python@v6
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: '3.13'
       - name: Install locked dependencies
         run: |
-          python -m pip install uv==0.12.23
+          python -m pip install uv==0.13.9
           uv sync --locked
       - name: Collect dependency license notices
         run: uv run --locked python .github/scripts/collect_licenses.py ntfsfind dist/third-party-licenses
@@ -29,13 +29,13 @@ jobs:
       matrix:
         python-version: ['3.13', '3.14']
     steps:
-      - uses: actions/checkout@v6
-      - uses: actions/setup-python@v6
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: ${{ matrix.python-version }}
       - name: Install locked dependencies
         run: |
-          python -m pip install uv==0.12.23
+          python -m pip install uv==0.13.9
           uv sync --locked
       - name: Check source formatting, lint and types
         run: |
@@ -44,7 +44,7 @@ jobs:
           uv run --locked mypy src
       - name: Cache NTFS sample archive
         id: ntfs-sample
-        uses: actions/cache@v4
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: tests/cache/ntfs.tgs
           key: ntfs-sample-79b3b6f3fa173fd0d2a05d0d2693afd0

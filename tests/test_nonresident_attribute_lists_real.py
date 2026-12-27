@@ -415,3 +415,45 @@ def test_stale_extension_base_reference_is_ignored(nonresident_attribute_list_im
     ):
         results = ntfsfind(image_path, "extension_alias|:extension$")
     assert results == []
+
+
+@pytest.mark.parametrize(
+    "attr_id,sequence,local_stream,expected_size",
+    [(5, 1, False, 16), (8, 1, False, 0), (5, 88, False, 0), (5, 88, True, 3)],
+)
+def test_base_size_never_uses_an_unverified_extension(
+    ntfs_sample, tmp_path, attr_id, sequence, local_stream, expected_size
+):
+    source = tmp_path / "sample.mft"
+    ntfsfind(ntfs_sample, out_mft=str(source))
+    raw = bytearray(source.read_bytes())
+    attrs, _, _, _, template, usa = _extension_fixture_mft(raw)
+    attrs = [a for a in attrs if struct.unpack_from("<I", a)[0] != 128]
+    refs = [
+        _list_entry(
+            struct.unpack_from("<I", a)[0],
+            "",
+            52,
+            1,
+            struct.unpack_from("<H", a, 14)[0],
+        )
+        for a in attrs
+    ]
+    refs.append(_list_entry(128, "", 100, sequence, attr_id))
+    if local_stream:
+        attrs.append(_resident(128, 4, "local", b"ads"))
+        refs.append(_list_entry(128, "local", 52, 1, 4))
+    attrs.append(_resident(32, 7, "", b"".join(refs)))
+    attrs.sort(key=lambda a: struct.unpack_from("<I", a)[0])
+    raw[52 * 1024 : 53 * 1024] = _write_record(bytearray(template), attrs, usa)
+    raw[100 * 1024 : 101 * 1024] = _write_record(
+        bytearray(template),
+        [_resident(128, 5, "", b"EXTENSION STREAM")],
+        usa,
+        base_reference=52 | 1 << 48,
+        entry_id=100,
+    )
+    lines = find_records(
+        bytes(raw), re.compile(r"/file_1\.txt$"), False, output_format="json"
+    )
+    assert [json.loads(line)["size"] for line in lines] == [expected_size]

@@ -40,18 +40,18 @@ THE SOFTWARE.
 RUST_NOTICE_EXCEPTIONS = {
     # This exact registry archive omits its declared MIT/Apache notice files.
     # Its MIT option is unsupported by the archive; the already-collected
-    # mft 0.9.1 crate carries the original Apache-2.0 notice text.
-    ("pyo3-file", "0.18.0", "a39bef38c86a2084dcad332d4fc5aeb53c0022c21ce1853e2ee27e5d8de6b19b"):
+    # mft 0.12.0 crate carries the original Apache-2.0 notice text.
+    ("pyo3-file", "0.19.0", "30d309eda2fb4cc230bfc2819b00bf85cd5977ca16280ec6684d3b1ea0ba9f5a"):
         {
             "license": "MIT/Apache-2.0",
-            "license_text": "rust-crates/mft-0.9.1/LICENSE-APACHE",
-            "reason": "The checksum-pinned pyo3-file archive contains no original license or copyright files. Its Cargo.toml declares MIT/Apache-2.0, and the collected mft 0.9.1 archive supplies the Apache-2.0 text as the documented licensing option.",
+            "license_text": "rust-crates/mft-0.12.0/LICENSE-APACHE",
+            "reason": "The checksum-pinned pyo3-file archive contains no original license or copyright files. Its Cargo.toml declares MIT/Apache-2.0, and the collected mft 0.12.0 archive supplies the Apache-2.0 text as the documented licensing option.",
         },
     ("utf16-simd", "0.1.1", "4be118d4436ac3c0d994602e970e2a06eb75eaa096a42e061d533af0ee678b8f"):
         {
             "license": "MIT OR Apache-2.0",
-            "license_text": "rust-crates/mft-0.9.1/LICENSE-APACHE",
-            "reason": "The checksum-pinned utf16-simd archive contains no original license or copyright files. Its Cargo.toml declares MIT OR Apache-2.0, and the collected mft 0.9.1 archive supplies the Apache-2.0 text as an allowed licensing option.",
+            "license_text": "rust-crates/mft-0.12.0/LICENSE-APACHE",
+            "reason": "The checksum-pinned utf16-simd archive contains no original license or copyright files. Its Cargo.toml declares MIT OR Apache-2.0, and the collected mft 0.12.0 archive supplies the Apache-2.0 text as an allowed licensing option.",
         },
 }
 
@@ -360,7 +360,7 @@ def collect(name: str, output: Path) -> dict:
                 "license_catalog": "Sleuth Kit 4.15.0 licenses/README.md: libtsk uses IBM, CPL, MIT, and BSD-3-Clause licensed code",
             }
         if not notices and name == "mft":
-            # pymft-rs 0.10.0 declares MIT but omits a full license file in both
+            # pymft-rs 0.12.0 declares MIT but omits a full license file in both
             # wheel and sdist. Retain its actual declaration and author metadata
             # alongside the standard MIT terms; do not infer copyright ownership.
             project_member = next(m for m in archive if m.name.count("/") == 1 and m.name.endswith("/pyproject.toml"))

@@ -473,19 +473,20 @@ def main(argv: Optional[Iterable[str]] = None) -> int:
             on_deleted_text=_warn_deleted_text,
         )
         if found_records:
-            rendered = "\n".join(found_records)
             if args.output_format == "csv" and hasattr(sys.stdout, "buffer"):
                 # Text-mode Windows stdout rewrites every LF, including those
                 # inside quoted filenames. Preserve serialized CSV verbatim.
                 sys.stdout.flush()
                 sys.stdout.buffer.write(
-                    (rendered + "\n").encode(
+                    ("\n".join(found_records) + "\n").encode(
                         sys.stdout.encoding or "utf-8", sys.stdout.errors or "strict"
                     )
                 )
                 sys.stdout.buffer.flush()
             else:
-                print(rendered)
+                # Search and reference validation have completed. Avoid a
+                # second full copy of the output while writing it to stdout.
+                sys.stdout.writelines(line + "\n" for line in found_records)
     except NtfsDumpError as exc:
         print(str(exc), file=sys.stderr)
         return 1

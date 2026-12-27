@@ -468,3 +468,13 @@ def test_non_directory_root_marks_root_children_and_descendants_unknown(native_m
     assert "/[UNKNOWN]/test_dir/file_1.txt" in {
         record.path for record in records if record.entry_id == 52
     }
+
+
+def test_missing_raw_headers_on_referenced_extension_block_search(native_mft):
+    from ntfsdump.errors import NtfsDumpError
+
+    modified = add_extension_stream(native_mft)
+    with pytest.raises(
+        NtfsDumpError, match="record 100 has no valid raw attribute headers"
+    ):
+        find_records(modified, None, False, raw_attribute_ids={})

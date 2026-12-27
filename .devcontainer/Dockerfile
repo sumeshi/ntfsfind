@@ -1,5 +1,5 @@
 # syntax=docker/dockerfile:1
-FROM python:3.13.16-slim-trixie
+FROM python:3.13.18-slim-trixie
 
 RUN apt-get update && apt-get install -y --no-install-recommends \
     curl \
@@ -26,4 +26,4 @@ RUN chsh -s /usr/bin/fish $USERNAME
 USER $USERNAME
 RUN --mount=type=secret,id=proxy_ca,mode=0444 \
     if [ -f /run/secrets/proxy_ca ]; then export PIP_CERT=/run/secrets/proxy_ca; fi; \
-    python -m pip install --user uv==0.12.23
+    python -m pip install --user uv==0.13.9

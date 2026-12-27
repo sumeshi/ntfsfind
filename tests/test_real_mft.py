@@ -163,13 +163,19 @@ def test_real_cli_accepts_empty_regex_and_still_requires_a_query_or_action(
     assert "the following arguments are required: search_query" in missing_query.stderr
 
 
-def test_real_multiprocess_matches_single_process(ntfs_sample, monkeypatch):
+@pytest.mark.parametrize(
+    "kwargs",
+    [
+        dict(path="/test_dir", extension="txt", output_format="json"),
+        dict(search_query=r"/file_\d+\.txt$", output_format="json"),
+    ],
+)
+def test_real_multiprocess_matches_single_process(ntfs_sample, monkeypatch, kwargs):
     # Use the real executor and native MFT parser, with two actual child workers.
     # This catches serialization/start-method issues hidden by executor doubles.
     monkeypatch.setattr(
         core, "ProcessPoolExecutor", lambda: ProcessPoolExecutor(max_workers=2)
     )
-    kwargs = dict(path="/test_dir", extension="txt", output_format="json")
     single = core.ntfsfind(ntfs_sample, **kwargs)
     parallel = core.ntfsfind(ntfs_sample, multiprocess=True, **kwargs)
     assert single
