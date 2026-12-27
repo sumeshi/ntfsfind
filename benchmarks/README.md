@@ -1,8 +1,25 @@
 # Search benchmarks for 3.4.1
 
-These results cover the initial 3.4.1 implementation at `c999ba6`.
-See [parallel search measurements](pipeline.md) for the current batching
-policy, metadata shortcuts and comparison against that revision.
+## Pre-release comparison
+
+We repeated the single-process regex case on 3.4.0 (`fd6b3dd`) and the
+updated 3.4.1 search code (`4350c80`). Both used ntfsdump 3.4.0. The
+mft dependency changed from 0.10.0 to 0.12.0. Each value is the median
+of three fresh processes on one pinned CPU with CPython 3.13.5 on Linux.
+The order alternated between runs.
+
+| Revision | Wall time | CPU time | Peak RSS |
+| --- | ---: | ---: | ---: |
+| 3.4.0 | 4.602 s | 4.601 s | 270.0 MiB |
+| 3.4.1 (`4350c80`) | 1.072 s | 1.072 s | 78.7 MiB |
+
+Run `benchmarks/search.py sample.mft 50000 regex 0` with each environment's
+Python and the script from `4350c80`. All six runs returned 50,011 lines
+with the same [regex checksum](#method). The timer excludes printing.
+See [parallel search measurements](pipeline.md) for worker costs and
+automatic selection.
+
+## Initial comparison at `c999ba6`
 
 The comparison uses the locked dependencies of each revision, including
 mft 0.10.0 → 0.12.0. Both use the published ntfsdump 3.4.0. Each pair shows
@@ -13,7 +30,7 @@ build jobs. The 500,000-record miss took 35.0–69.4 seconds on 3.4.0 and
 10.9–18.6 seconds on 3.4.1. These figures measure the combined changes
 to the parser and search code.
 
-## Single process
+### Single process
 
 | Workload | Rows | Wall s | CPU s | Peak RSS MiB | Added records/s | Input MiB/s |
 |---|---:|---:|---:|---:|---:|---:|
@@ -26,7 +43,7 @@ to the parser and search code.
 | csv, 50,000 | 50,103 | 5.00 → 2.24 | 4.99 → 2.24 | 270.1 → 93.4 | 10,005 → 22,296 | 9.8 → 21.9 |
 | json, 50,000 | 50,102 | 7.56 → 2.61 | 7.53 → 2.60 | 270.1 → 105.2 | 6,618 → 19,163 | 6.5 → 18.8 |
 
-## Process pool
+### Process pool
 
 All cases add 50,000 records. The pool uses three workers. Worker RSS is
 the largest individual child peak. Adding worker and parent peaks would
