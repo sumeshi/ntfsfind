@@ -18,6 +18,9 @@ dependencies = [
 requires = ["hatchling>=1.33,<2"]
 build-backend = "hatchling.build"
 
+[tool.hatch.build.targets.sdist]
+exclude = ["/tests/cache"]
+
 [tool.hatch.version]
 path = "src/ntfsfind/__about__.py"
 
