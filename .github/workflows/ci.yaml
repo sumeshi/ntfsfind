@@ -1,0 +1,23 @@
+name: CI
+
+on:
+  push:
+    branches: [develop, master]
+    paths-ignore: ['**/*.md']
+  pull_request:
+    paths-ignore: ['**/*.md']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  tests:
+    uses: ./.github/workflows/test.yaml
+  binaries:
+    if: github.event_name != 'pull_request' && github.ref_type == 'branch'
+    uses: ./.github/workflows/build-binaries.yaml

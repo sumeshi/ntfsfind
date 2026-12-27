@@ -378,12 +378,21 @@ For Docker, run `docker build -t ntfsfind .` and
 The current directory is mounted at `/data`; the image keeps its own dependencies
 at `/app/.venv`. Pass `--output /data/dump` to ntfsdump to retain extracted files.
 
+Pushes to `develop` and `master` run the tests and build Windows and Linux
+binaries. Pull requests run the tests only. CI skips pushes and pull requests
+that change only Markdown files. New runs cancel older checks on the same ref.
+You can also run CI manually for a branch from GitHub Actions once the workflow
+is on the default branch.
+
+The `binary-windows` and `binary-linux` artifacts contain the packaged ZIPs
+and are available for seven days. Fresh runners check the version and license
+notices and exercise all three search modes on a small NTFS volume without installing the
+project. Branch builds do not publish to PyPI or GitHub Releases.
+
 Releases are triggered by an explicit `v<version>` tag matching
 `src/ntfsfind/__about__.py`. After version validation, the tests, Windows and Linux
 binary builds, and Python package build run in parallel. Publication requires
 every job to pass, including the Python 3.13 and 3.14 tests.
-Source or build changes on `master` also run the binary builds to populate
-the compiler caches for future tags. Branch builds never publish artifacts.
 The release workflow uses the repository's `PYPI_TOKEN` secret for PyPI and
 attaches versioned dependency license notices to both binary archives.
 For the Rust dependencies of `mft`, the collector downloads up to four
