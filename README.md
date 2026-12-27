@@ -26,13 +26,6 @@ If you also want to extract matching files or alternate data streams
 - Let the CLI choose when to use extra processes or select the mode yourself.
 - Use the same search and filter options from Python.
 
-## Execution Environment
-
-| Distribution | Requirements |
-| --- | --- |
-| Standalone ZIP | Windows or Linux on x86-64. Python is included. |
-| Python package | Python 3.13 or later. Includes the CLI and Python API. |
-
 ## Installation
 
 Download the Windows or Linux ZIP from [GitHub Releases](https://github.com/sumeshi/ntfsfind/releases)
