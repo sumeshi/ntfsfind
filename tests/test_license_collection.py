@@ -4,6 +4,7 @@ import hashlib
 import importlib.util
 import io
 from pathlib import Path
+from threading import Event
 from types import SimpleNamespace
 import tarfile
 
@@ -246,10 +247,16 @@ def test_collect_locked_crates_keeps_original_paths_and_provenance(
         f'[[package]]\nname = "{p["name"]}"\nversion = "{p["version"]}"\nsource = "{p["source"]}"\nchecksum = "{p["checksum"]}"\n'
         for p in packages
     ).encode()
-    monkeypatch.setattr(
-        collector, "urlopen",
-        lambda url, timeout: FakeResponse(archives["alpha"] if "/alpha/" in url else archives["beta"]),
-    )
+    beta_started = Event()
+
+    def download(url, timeout):
+        if "/alpha/" in url:
+            assert beta_started.wait(timeout=5), "Crate downloads must overlap"
+            return FakeResponse(archives["alpha"])
+        beta_started.set()
+        return FakeResponse(archives["beta"])
+
+    monkeypatch.setattr(collector, "urlopen", download)
 
     notices, records = collector.collect_locked_rust_notices(lock_data, tmp_path)
 
@@ -258,13 +265,64 @@ def test_collect_locked_crates_keeps_original_paths_and_provenance(
     assert alpha.read_bytes() == b"Copyright Alpha\nMIT text\n"
     assert beta.read_bytes() == b"Copyright Beta\nMIT text\n"
     assert (tmp_path / "rust-crates/alpha-1.0.0/src/LICENSE").read_bytes() == b"nested alpha notice\n"
-    assert len(records) == 2
+    assert [record["name"] for record in records] == ["alpha", "beta"]
     assert records[0]["source"]["sha256"] == packages[0]["checksum"]
     assert records[0]["notices"] == [
         "rust-crates/alpha-1.0.0/LICENSE-MIT",
         "rust-crates/alpha-1.0.0/src/LICENSE",
     ]
-    assert len(notices) == 3
+    assert records[1]["notices"] == ["rust-crates/beta-2.0.0/LICENSE-MIT"]
+    assert notices == records[0]["notices"] + records[1]["notices"]
+
+
+def test_failed_first_crate_bounds_pending_downloads(collector, tmp_path, monkeypatch):
+    lock_data = "".join(
+        f'[[package]]\nname="crate{i}"\nversion="1.0.0"\n'
+        'source="registry+https://github.com/rust-lang/crates.io-index"\n'
+        f'checksum="{"0" * 64}"\n'
+        for i in range(12)
+    ).encode()
+    requested = []
+
+    def download(url, timeout):
+        requested.append(url)
+        return FakeResponse(b"unverified bytes")
+
+    monkeypatch.setattr(collector, "urlopen", download)
+    with pytest.raises(ValueError, match="checksum mismatch: crate0 1.0.0"):
+        collector.collect_locked_rust_notices(lock_data, tmp_path)
+
+    assert 1 <= len(requested) <= 4
+    assert not (tmp_path / "rust-crates").exists()
+
+
+def test_declared_license_and_author_catalog_survive_filtering(
+    collector, tmp_path, monkeypatch
+):
+    archive = rust_crate(
+        "alpha",
+        "1.0.0",
+        b'[package]\nlicense-file="terms.txt"\n',
+        {
+            "terms.txt": b"Custom license",
+            "AUTHORS": b"Author\nLicense: MIT",
+            "docs/AUTHORS": b"Contributors",
+            "README.md": b"License: MIT",
+        },
+    )
+    lock_data = (
+        '[[package]]\nname="alpha"\nversion="1.0.0"\n'
+        'source="registry+https://github.com/rust-lang/crates.io-index"\n'
+        f'checksum="{hashlib.sha256(archive).hexdigest()}"\n'
+    ).encode()
+    monkeypatch.setattr(collector, "urlopen", lambda *args, **kwargs: FakeResponse(archive))
+
+    notices, _ = collector.collect_locked_rust_notices(lock_data, tmp_path)
+
+    assert notices == [
+        "rust-crates/alpha-1.0.0/terms.txt",
+        "rust-crates/alpha-1.0.0/AUTHORS",
+    ]
 
 
 def test_locked_crate_checksum_corruption_blocks_collection(collector, tmp_path, monkeypatch):

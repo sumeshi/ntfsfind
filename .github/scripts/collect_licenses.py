@@ -5,6 +5,9 @@ No mutable upstream branch is used for license retrieval.
 """
 from __future__ import annotations
 
+from collections import deque
+from collections.abc import Iterator
+from concurrent.futures import ThreadPoolExecutor
 import hashlib
 import io
 import json
@@ -116,6 +119,31 @@ def _matching_rust_notice_exception(package: dict, checksum: str, metadata: dict
     return None
 
 
+def _download_crate(package: dict) -> tuple[dict, str, bytes]:
+    name, version = package["name"], package["version"]
+    url = f"https://static.crates.io/crates/{name}/{name}-{version}.crate"
+    with urlopen(url, timeout=120) as response:
+        data = response.read()
+    if hashlib.sha256(data).hexdigest() != package["checksum"]:
+        raise ValueError(f"Rust crate checksum mismatch: {name} {version}")
+    return package, url, data
+
+
+def _verified_crates(packages: list[dict]) -> Iterator[tuple[dict, str, bytes]]:
+    """Overlap downloads while preserving Cargo.lock order for errors and writes."""
+    # Python 3.13 lacks Executor.map(buffersize=...). Bound queued archives
+    # as well as active downloads when an early crate is slow.
+    limit = 4
+    pending = deque()
+    with ThreadPoolExecutor(max_workers=limit) as pool:
+        for package in packages:
+            pending.append(pool.submit(_download_crate, package))
+            if len(pending) == limit:
+                yield pending.popleft().result()
+        while pending:
+            yield pending.popleft().result()
+
+
 def collect_locked_rust_notices(lock_data: bytes, destination: Path) -> tuple[list[str], list[dict]]:
     """Collect source notices for every checksum-pinned registry crate in a Cargo lock."""
     lock = tomllib.loads(lock_data.decode("utf-8"))
@@ -123,14 +151,9 @@ def collect_locked_rust_notices(lock_data: bytes, destination: Path) -> tuple[li
     all_notices = []
     records = []
     unsupported_missing_notices = []
-    for package in packages:
+    for package, url, crate_data in _verified_crates(packages):
         name, version = package["name"], package["version"]
-        url = f"https://static.crates.io/crates/{name}/{name}-{version}.crate"
-        with urlopen(url, timeout=120) as response:
-            crate_data = response.read()
-        checksum = hashlib.sha256(crate_data).hexdigest()
-        if checksum != package["checksum"]:
-            raise ValueError(f"Rust crate checksum mismatch: {name} {version}")
+        checksum = package["checksum"]
         root = f"{name}-{version}"
         crate_notices = []
         with tarfile.open(fileobj=io.BytesIO(crate_data)) as crate:
@@ -141,9 +164,11 @@ def collect_locked_rust_notices(lock_data: bytes, destination: Path) -> tuple[li
                     continue
                 relative = safe_archive_path(member.name[len(root) + 1:])
                 is_declared_file = metadata.get("license_file") and relative.as_posix() == metadata["license_file"]
+                is_license = is_notice(str(relative)) or is_declared_file
+                if not is_license and relative.name.upper() != "AUTHORS":
+                    continue
                 data = crate.extractfile(member).read()
-                is_license_catalog = relative.name.upper() == "AUTHORS" and b"LICENSE:" in data.upper()
-                if not is_notice(str(relative)) and not is_declared_file and not is_license_catalog:
+                if not is_license and b"LICENSE:" not in data.upper():
                     continue
                 target_relative = Path("rust-crates") / root / relative
                 target = destination / target_relative
