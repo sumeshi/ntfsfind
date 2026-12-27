@@ -1,12 +1,28 @@
 # Parallel search and metadata costs
 
-The default search runs in one process. Try `-m` for expensive expressions.
-For short expressions and simple filters, the time spent sending records to
-workers can exceed the time spent matching them.
+## Automatic selection
+
+With neither flag, the CLI considers parallel matching only for a regex
+without filters on an MFT with at least 32,768 slots. It calculates the slot
+count from the record size in the MFT header. It requires at least two
+available CPUs and skips automatic pools in child and daemon processes.
+
+The first 2,048 paths are matched locally. If the matching thread spends
+at least 32 ms of CPU time on them and another full batch is available,
+up to four workers handle the remaining paths. Parsing and I/O time do not
+enter the decision. The first batch contributes its results exactly once.
+This is a heuristic. The first batch may differ from later batches.
+
+Automatic mode continues locally if worker creation or submission fails,
+and rechecks batches affected by a broken pool. Parser and matching errors
+still propagate. Use `--no-multiprocess` to bypass both sampling and worker
+creation. Use `-m` or `--multiprocess` to force workers and report pool errors.
+
+## Worker pipeline
 
 The parent validates the MFT and resolves directories and extensions. It
 submits a batch of 2,048 records, then continues parsing while workers
-check earlier batches. It uses up to eight workers based on available CPUs.
+check earlier batches. Forced mode uses up to eight workers based on available CPUs.
 At most two batches per worker and eight total can be outstanding. The
 parent applies the returned match flags in submission order, even if a
 later batch finishes first. Regex-only jobs send just paths. The queue
@@ -61,7 +77,16 @@ search of `samples/MFT` from the mft 0.12.0 source archive retained all
 Use the [verified sample](README.md#reproduction) and the benchmark driver
 in this checkout for both revisions. Adjust CPU affinity for your host.
 The last argument is zero for single process, a chunk size for the old
-pool or the batch size for the new pool.
+pool or the batch size for the new pool. To test automatic selection on
+this revision, pass `auto`. On Linux, `worker` is zero if no workers ran.
+
+```sh
+taskset -c 0,1,2 .venv/bin/python benchmarks/search.py sample.mft 50000 regex auto
+taskset -c 0,1,2 .venv/bin/python benchmarks/search.py sample.mft 50000 alternatives auto
+```
+
+To reproduce the explicit single-process and pool comparisons, run the
+following from the repository root.
 
 ```sh
 git worktree add --detach ../ntfsfind-before c999ba6

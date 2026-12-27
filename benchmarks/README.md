@@ -41,7 +41,7 @@ overcount shared pages. CPU includes the parent and child processes.
 | filter | 10,000 | 5.83 → 2.68 | 7.45 → 3.25 | 314.4 → 131.1 | 268.6 → 120.5 | 8,577 → 18,650 |
 | filter | 1,000 | 4.76 → 2.61 | 5.89 → 3.37 | 279.2 → 112.2 | 232.8 → 96.8 | 10,505 → 19,180 |
 
-The default remains single process. For these simple predicates, sending
+The initial implementation used one process by default. For these simple predicates, sending
 work to a pool costs extra memory and offers no consistent speed advantage.
 At this revision the optional pool used the 10,000-item chunk size and limited each batch
 to 40,000 records. Regex-only searches send paths. Metadata filters send

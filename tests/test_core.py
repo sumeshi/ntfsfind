@@ -217,6 +217,164 @@ class FakeExecutorRecorder:
         return future
 
 
+@pytest.fixture
+def auto_search(monkeypatch):
+    # Simulate a CPU-heavy first batch without relying on wall-clock timing.
+    monkeypatch.setattr(core, "_BATCH_SIZE", 2)
+    monkeypatch.setattr(core.os, "process_cpu_count", lambda: 8)
+    ticks = iter([0, core._AUTO_MIN_MATCH_NS])
+    monkeypatch.setattr(core, "thread_time_ns", lambda: next(ticks))
+    monkeypatch.setattr(
+        core, "ProcessPoolExecutor", lambda **kw: pytest.fail("Unexpected worker pool")
+    )
+    return [Record(f"/{i}", f"/{i}", i, True, False, i) for i in range(9)]
+
+
+def test_auto_times_one_batch_and_submits_only_remaining_paths(
+    monkeypatch, auto_search
+):
+    sent = []
+
+    class Pool(FakeExecutorRecorder):
+        def submit(self, func, paths, pattern):
+            sent.extend(paths)
+            return super().submit(func, paths, pattern)
+
+    monkeypatch.setattr(core, "ProcessPoolExecutor", Pool)
+    result = list(
+        core._matching_records(
+            iter(auto_search),
+            (),
+            re.compile("[02468]"),
+            None,
+            slots=core._AUTO_MIN_SLOTS,
+        )
+    )
+    assert result == auto_search[::2]
+    assert sent == [record.path for record in auto_search[2:]]
+    assert FakeExecutorRecorder.last_max_workers == 4
+
+
+@pytest.mark.parametrize("count", [0, 1, 2, 3])
+def test_auto_skips_workers_for_sparse_mft(auto_search, count):
+    rows = auto_search[:count]
+    assert (
+        list(
+            core._matching_records(iter(rows), (), re.compile("."), None, slots=100000)
+        )
+        == rows
+    )
+
+
+def test_fast_sample_keeps_search_local_even_if_first_batch_has_no_matches(
+    monkeypatch, auto_search
+):
+    ticks = iter([0, core._AUTO_MIN_MATCH_NS - 1])
+    monkeypatch.setattr(core, "thread_time_ns", lambda: next(ticks))
+    assert (
+        list(
+            core._matching_records(
+                iter(auto_search), (), re.compile("8"), None, slots=100000
+            )
+        )
+        == auto_search[-1:]
+    )
+
+
+@pytest.mark.parametrize(
+    "reason",
+    [
+        "disabled",
+        "small",
+        "one_cpu",
+        "unknown_cpu",
+        "child",
+        "daemon",
+        "filter",
+        "no_pattern",
+    ],
+)
+def test_ineligible_search_skips_sampling_and_workers(monkeypatch, auto_search, reason):
+    monkeypatch.setattr(
+        core, "thread_time_ns", lambda: pytest.fail("Unexpected sample")
+    )
+    if reason in ("one_cpu", "unknown_cpu"):
+        monkeypatch.setattr(
+            core.os, "process_cpu_count", lambda: 1 if reason == "one_cpu" else None
+        )
+    if reason == "child":
+        monkeypatch.setattr(core.multiprocessing, "parent_process", lambda: object())
+    if reason == "daemon":
+        monkeypatch.setattr(
+            core.multiprocessing,
+            "current_process",
+            lambda: SimpleNamespace(daemon=True),
+        )
+    pattern = None if reason == "no_pattern" else re.compile(".")
+    filters = [lambda row: row.allocated] if reason == "filter" else []
+    slots = core._AUTO_MIN_SLOTS - 1 if reason == "small" else 100000
+    mode = False if reason == "disabled" else None
+    assert (
+        list(
+            core._matching_records(
+                iter(auto_search), filters, pattern, mode, slots=slots
+            )
+        )
+        == auto_search
+    )
+
+
+@pytest.mark.parametrize("fixed_strings, mode", [(True, None), (False, False)])
+def test_fixed_strings_and_default_api_never_start_workers(
+    tmp_path, monkeypatch, auto_search, fixed_strings, mode
+):
+    source = tmp_path / "source.mft"
+    source.write_bytes(TEST_MFT)
+    monkeypatch.setattr(core, "_AUTO_MIN_SLOTS", 1)
+    monkeypatch.setattr(
+        core, "thread_time_ns", lambda: pytest.fail("Unexpected sample")
+    )
+    monkeypatch.setattr(core, "PyMftParser", _make_fake_parser([]))
+    monkeypatch.setattr(core, "iter_records", lambda *a, **kw: iter(auto_search))
+    options = {"multiprocess": mode} if fixed_strings else {}
+    assert core.ntfsfind(source, "/", fixed_strings=fixed_strings, **options) == [
+        record.path for record in auto_search
+    ]
+
+
+@pytest.mark.parametrize("failure", ["creation", "submit", "broken"])
+@pytest.mark.parametrize("mode", [None, True])
+def test_pool_failure_preserves_auto_results_but_propagates_when_forced(
+    monkeypatch, auto_search, failure, mode
+):
+    class Pool(FakeExecutorRecorder):
+        jobs = 0
+
+        def __init__(self, max_workers):
+            if failure == "creation":
+                raise OSError("unavailable")
+
+        def submit(self, func, *args):
+            self.jobs += 1
+            if self.jobs == 2 and failure == "submit":
+                raise RuntimeError("unavailable")
+            if self.jobs == 2 and failure == "broken":
+                future = Future()
+                future.set_exception(core.BrokenProcessPool("unavailable"))
+                return future
+            return super().submit(func, *args)
+
+    monkeypatch.setattr(core, "ProcessPoolExecutor", Pool)
+    result = core._matching_records(
+        iter(auto_search), (), re.compile("[02468]"), mode, slots=100000
+    )
+    if mode:
+        with pytest.raises((OSError, RuntimeError), match="unavailable"):
+            list(result)
+    else:
+        assert list(result) == auto_search[::2]
+
+
 def test_find_records_applies_filters_single(monkeypatch):
     entries = [FakeEntry(r"a\b\c.exe"), FakeEntry(r"a\b\d.txt")]
     monkeypatch.setattr(core, "PyMftParser", _make_fake_parser(entries))

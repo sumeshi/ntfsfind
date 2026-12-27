@@ -45,6 +45,38 @@ def test_parser_defaults():
     assert args.volume is None
 
 
+@pytest.mark.parametrize(
+    ("options", "expected"),
+    [
+        ([], None),
+        (["-m"], True),
+        (["--multiprocess"], True),
+        (["--no-multiprocess"], False),
+    ],
+)
+def test_main_forwards_multiprocess_mode(monkeypatch, options, expected):
+    captured = {}
+
+    def fake_ntfsfind(**kwargs):
+        captured.update(kwargs)
+        return []
+
+    monkeypatch.setattr(cli, "ntfsfind", fake_ntfsfind)
+    assert main(["evidence.raw", ".*", *options]) == 0
+    assert captured["multiprocess"] is expected
+
+
+@pytest.mark.parametrize("enable", ["-m", "--multiprocess"])
+@pytest.mark.parametrize("reverse", [False, True])
+def test_parser_rejects_conflicting_multiprocess_modes(enable, reverse):
+    options = [enable, "--no-multiprocess"]
+    if reverse:
+        options.reverse()
+    with pytest.raises(SystemExit) as error:
+        create_parser().parse_args(["evidence.raw", ".*", *options])
+    assert error.value.code == 2
+
+
 def test_parser_allows_missing_query_with_out_mft():
     args = create_parser().parse_args(["evidence.raw", "--out-mft", "/tmp/m"])
 

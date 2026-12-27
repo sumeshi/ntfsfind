@@ -153,12 +153,23 @@ def create_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="interpret search_query as a fixed string, not a regular expression.",
     )
-    parser.add_argument(
+    processing = parser.add_mutually_exclusive_group()
+    processing.add_argument(
         "--multiprocess",
         "-m",
         action="store_true",
-        help="match in worker processes while reading the next batch of records.",
+        help=(
+            "force matching in worker processes. By default, ntfsfind uses "
+            "workers automatically for large, CPU-intensive regex searches."
+        ),
     )
+    processing.add_argument(
+        "--no-multiprocess",
+        dest="multiprocess",
+        action="store_false",
+        help="always match in a single process.",
+    )
+    parser.set_defaults(multiprocess=None)
     parser.add_argument(
         "--verbose",
         "-v",

@@ -1,12 +1,15 @@
 import io
+import multiprocessing
 import os
 import re
 from collections import deque
 from concurrent.futures import Future, ProcessPoolExecutor
+from concurrent.futures.process import BrokenProcessPool
 from contextlib import closing
 from functools import partial
-from itertools import batched, compress
+from itertools import batched, chain, compress, islice
 from pathlib import Path
+from time import thread_time_ns
 from typing import Callable, Generator, Iterable, Iterator, Optional, Sequence, Union
 
 from mft import PyMftEntry, PyMftParser
@@ -59,6 +62,9 @@ def _record_matches(
 
 _BATCH_SIZE = 2048
 _MAX_WORKERS = 8
+_AUTO_MAX_WORKERS = 4
+_AUTO_MIN_SLOTS = 32768
+_AUTO_MIN_MATCH_NS = 32_000_000  # CPU time for a full batch of 2,048 paths.
 
 
 def _match_paths(paths: tuple[str, ...], pattern: re.Pattern) -> bytes:
@@ -77,32 +83,105 @@ def _matching_records(
     records: Iterable[Record],
     filters: Sequence[Callable[[Record], bool]],
     pattern: Optional[re.Pattern],
-    multiprocess: bool,
+    multiprocess: bool | None,
+    *,
+    slots: int = 0,
 ) -> Generator[Record, None, None]:
-    if not multiprocess:
-        for record in records:
-            if _record_matches(record, filters, pattern):
-                yield record
+    if multiprocess is None and (
+        slots >= _AUTO_MIN_SLOTS
+        and pattern is not None
+        and not filters
+        and (os.process_cpu_count() or 1) >= 2
+        and not multiprocessing.current_process().daemon
+        and multiprocessing.parent_process() is None
+    ):
+        # Time the actual regex, excluding parsing, I/O and descheduling.
+        # Keep the sample's results and continue from the same iterator.
+        rest = iter(records)
+        sample = tuple(islice(rest, _BATCH_SIZE))
+        paths = tuple(record.path for record in sample)
+        start = thread_time_ns()
+        flags = _match_paths(paths, pattern)
+        elapsed = thread_time_ns() - start
+        yield from compress(sample, flags)
+        del sample, paths, flags
+        records = rest
+        if elapsed >= _AUTO_MIN_MATCH_NS:
+            # Many slots can be unused. Require another full batch of paths.
+            first = tuple(islice(rest, _BATCH_SIZE))
+            if len(first) == _BATCH_SIZE:
+                yield from _pool_matches(
+                    chain(first, rest), filters, pattern, automatic=True
+                )
+                return
+            records = first
+
+    if multiprocess:
+        yield from _pool_matches(records, filters, pattern, automatic=False)
         return
 
+    yield from _serial_matches(records, filters, pattern)
+
+
+def _serial_matches(
+    records: Iterable[Record],
+    filters: Sequence[Callable[[Record], bool]],
+    pattern: Optional[re.Pattern],
+) -> Iterator[Record]:
+    return (record for record in records if _record_matches(record, filters, pattern))
+
+
+def _pool_matches(
+    records: Iterable[Record],
+    filters: Sequence[Callable[[Record], bool]],
+    pattern: Optional[re.Pattern],
+    *,
+    automatic: bool,
+) -> Iterator[Record]:
     # Submit each batch as soon as it is parsed. The parent can then parse
     # ahead while workers filter earlier batches. Only match flags come back.
-    workers = min(os.process_cpu_count() or 1, _MAX_WORKERS)
+    worker_limit = _AUTO_MAX_WORKERS if automatic else _MAX_WORKERS
+    workers = min(os.process_cpu_count() or 1, worker_limit)
     limit = min(workers * 2, _MAX_WORKERS)
     pending: deque[tuple[tuple[Record, ...], Future[bytes]]] = deque()
 
     def take_oldest() -> Iterator[Record]:
         batch, future = pending.popleft()
-        return compress(batch, future.result())
-
-    with ProcessPoolExecutor(max_workers=workers) as executor:
         try:
-            for batch in batched(records, _BATCH_SIZE):
-                if pattern is not None and not filters:
-                    paths = tuple(record.path for record in batch)
-                    future = executor.submit(_match_paths, paths, pattern)
-                else:
-                    future = executor.submit(_match_batch, batch, filters, pattern)
+            flags = future.result()
+        except BrokenProcessPool:
+            if not automatic:
+                raise
+            # Auto mode only runs pure path matching. Retry just this batch.
+            return _serial_matches(batch, filters, pattern)
+        return compress(batch, flags)
+
+    try:
+        executor = ProcessPoolExecutor(max_workers=workers)
+    except (OSError, RuntimeError):
+        if not automatic:
+            raise
+        yield from _serial_matches(records, filters, pattern)
+        return
+
+    rest = iter(records)
+    fallback: Iterable[Record] = ()
+    with executor:
+        try:
+            for batch in batched(rest, _BATCH_SIZE):
+                try:
+                    if pattern is not None and not filters:
+                        paths = tuple(record.path for record in batch)
+                        future = executor.submit(_match_paths, paths, pattern)
+                    else:
+                        future = executor.submit(_match_batch, batch, filters, pattern)
+                except (OSError, RuntimeError):
+                    # Workers can start lazily on the first submit. Drain
+                    # earlier batches before handling the rest locally.
+                    if not automatic:
+                        raise
+                    fallback = chain(batch, rest)
+                    break
                 pending.append((batch, future))
                 if len(pending) == limit:
                     yield from take_oldest()
@@ -111,12 +190,13 @@ def _matching_records(
         finally:
             for _, future in pending:
                 future.cancel()
+    yield from _serial_matches(fallback, filters, pattern)
 
 
 def find_records(
     mft: bytes,
     pattern: Optional[re.Pattern],
-    multiprocess: bool,
+    multiprocess: bool | None,
     filters: Iterable[Callable[[Record], bool]] = (),
     output_format: str = "text",
     timestamp_source: str = "si",
@@ -124,7 +204,7 @@ def find_records(
     raw_attribute_ids: dict[int, list[AttributeIdentity]] | None = None,
     on_deleted_text: Optional[Callable[[], None]] = None,
 ) -> list[str]:
-    validate_mft_layout(mft)
+    slots = validate_mft_layout(mft)
     filters = tuple(filters)
     parser = PyMftParser(io.BytesIO(mft))
     records = iter_records(
@@ -135,7 +215,9 @@ def find_records(
         paths_only=output_format in ("text", "ntfsdump")
         and paths_only_filters(filters),
     )
-    with closing(_matching_records(records, filters, pattern, multiprocess)) as matched:
+    with closing(
+        _matching_records(records, filters, pattern, multiprocess, slots=slots)
+    ) as matched:
         if output_format == "text" and on_deleted_text is not None:
             lines = []
             deleted = False
@@ -155,7 +237,7 @@ def ntfsfind(
     image_format: Optional[str] = None,
     snapshot: Optional[str] = None,
     disk: Optional[int] = None,
-    multiprocess: bool = False,
+    multiprocess: bool | None = False,
     ignore_case: bool = False,
     fixed_strings: bool = False,
     out_mft: Optional[str] = None,
@@ -177,6 +259,10 @@ def ntfsfind(
     verbose: bool = False,
     on_deleted_text: Optional[Callable[[], None]] = None,
 ) -> list[str]:
+    """Search with multiprocess=False (default), True (force), or None (auto)."""
+    if multiprocess is None and fixed_strings:
+        multiprocess = False
+
     if out_mft:
         require_new_destination(Path(out_mft))
 

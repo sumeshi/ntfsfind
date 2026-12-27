@@ -15,7 +15,8 @@ from ntfsfind import core
 
 def main():
     sample, count_arg, case, chunk_arg = sys.argv[1:]
-    count, chunk = int(count_arg), int(chunk_arg)
+    count = int(count_arg)
+    chunk = None if chunk_arg == "auto" else int(chunk_arg)
     data = Path(sample).read_bytes()
     assert len(data) == 256 * 1024
     # Clone the sample's six-byte file. Give each slot its own record ID.
@@ -56,7 +57,8 @@ def main():
     pattern = re.compile(query)
     start = time.perf_counter()
     cpu = time.process_time()
-    lines = core.find_records(mft, pattern, bool(chunk), filters, fmt)
+    multiprocess = None if chunk is None else bool(chunk)
+    lines = core.find_records(mft, pattern, multiprocess, filters, fmt)
     elapsed = time.perf_counter() - start
     child = resource.getrusage(resource.RUSAGE_CHILDREN)
     cpu = time.process_time() - cpu + child.ru_utime + child.ru_stime

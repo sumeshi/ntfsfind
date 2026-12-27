@@ -3,11 +3,12 @@ import json
 import re
 import subprocess
 import sys
+from unittest.mock import Mock
 
 import pytest
 
 from ntfsdump.errors import NtfsDumpError
-from ntfsfind import core
+from ntfsfind import cli, core
 
 
 def test_real_root_path_lists_records(ntfs_sample):
@@ -180,6 +181,34 @@ def test_real_multiprocess_matches_single_process(ntfs_sample, monkeypatch, kwar
     parallel = core.ntfsfind(ntfs_sample, multiprocess=True, **kwargs)
     assert single
     assert parallel == single
+
+
+def test_real_cli_auto_workers_preserve_serial_output(ntfs_sample, monkeypatch, capsys):
+    # Simulate a costly regex on the small fixture without relying on CPU speed.
+    monkeypatch.setattr(core.os, "process_cpu_count", lambda: 2)
+    monkeypatch.setattr(core, "_AUTO_MIN_SLOTS", 1)
+    monkeypatch.setattr(core, "_AUTO_MIN_MATCH_NS", 0)
+    monkeypatch.setattr(core, "_BATCH_SIZE", 7)
+    futures = []
+
+    class RecordingPool(core.ProcessPoolExecutor):
+        def submit(self, *args, **kwargs):
+            future = super().submit(*args, **kwargs)
+            futures.append(future)
+            return future
+
+    pool = Mock(wraps=RecordingPool)
+    monkeypatch.setattr(core, "ProcessPoolExecutor", pool)
+    args = [str(ntfs_sample), r"^/(?:\$MFT|test_dir/file_\d+\.txt)$"]
+    assert cli.main([*args, "--no-multiprocess"]) == 0
+    serial = capsys.readouterr()
+    pool.assert_not_called()
+    assert serial.out.startswith("/$MFT\n/test_dir/file_1.txt\n")
+    assert serial.err == ""
+
+    assert cli.main(args) == 0
+    assert capsys.readouterr() == serial
+    assert futures and all(future.exception() is None for future in futures)
 
 
 def test_real_nonresident_ads_size_filter(ntfs_sample):

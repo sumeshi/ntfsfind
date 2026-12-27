@@ -5,7 +5,8 @@ import struct
 from ntfsdump.errors import NtfsDumpError
 
 
-def validate_mft_layout(content: bytes) -> None:
+def validate_mft_layout(content: bytes) -> int:
+    """Return the number of complete slots using the declared record size."""
     # Bytes 28..31 of the first FILE record contain its allocated size. Do
     # not assume 1024: volumes can also use 4096-byte (or other) records.
     if len(content) < 32:
@@ -23,3 +24,4 @@ def validate_mft_layout(content: bytes) -> None:
             f"Incomplete MFT: {len(content)} bytes is not a multiple of the "
             f"{record_size}-byte record size (last record has {remainder} bytes)."
         )
+    return len(content) // record_size

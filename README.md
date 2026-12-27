@@ -102,9 +102,24 @@ vm.vmsd
 - `--ads-only` / `--no-ads`: Restrict to records with or without alternate data streams (mutually exclusive).
 - `--attributes`: Comma-separated `FILE_ATTRIBUTE_*` names such as `hidden,system,readonly`; all listed attributes must be present (AND).
 - `--output-format`: `text` (one path per line by default), `json` (JSON Lines), `csv`, `table` (human-readable, sorted by entry id), or `ntfsdump` (MFT references for extraction).
-- `--multiprocess`, `-m`: Parse the next batch while workers match earlier records. Matching preserves record order before formatting. Simple searches usually finish sooner in the default single process.
+- `--multiprocess`, `-m` forces matching in worker processes.
+- `--no-multiprocess` keeps all matching in the current process and never creates a worker pool.
 - `--verbose`, `-v`: Show backend progress lines (e.g. `[analyze] ...`) on stdout. Suppressed by default because ntfsfind's stdout is consumed as a path list when piped into `ntfsdump`; only use `--verbose` when you are reading the output yourself.
 - `--out-mft`: Export the parsed `$MFT` raw bytes to a new file path. Existing files are never overwritten.
+
+Omit both multiprocessing flags for automatic selection. The CLI starts in
+one process and measures the first batch of a large regex-only search. If
+matching is expensive, workers check later batches while the parent parses
+more records. Simple searches, fixed strings, and searches with filters stay
+in one process by default. All modes preserve matching order. Use
+`--no-multiprocess` if you want to avoid child processes or limit memory use.
+
+```bash
+ntfsfind --no-multiprocess evidence.raw '\.evtx$'
+```
+
+See [automatic selection](benchmarks/pipeline.md#automatic-selection) for the
+thresholds and how the CLI handles worker failures.
 
 All filters combine with the regex search query and with each other using AND. Filters can be used without a search query (e.g. `ntfsfind evidence.raw -e evtx`).
 
@@ -272,7 +287,11 @@ when piping. The general `json`, `csv` and `table` formats are for analysis.
 
 ### Python Module
 
-You can incorporate `ntfsfind` logic into your own scripts.
+The Python API keeps `multiprocess=False` as its default so that existing
+scripts never start workers implicitly. Pass `None` to use the CLI's automatic
+selection or `True` to force multiprocessing. When enabling either mode,
+guard the entry point of your script with `if __name__ == "__main__":` so
+worker startup cannot run it again.
 
 ```python
 from ntfsfind import ntfsfind
@@ -283,7 +302,7 @@ from ntfsfind import ntfsfind
 # image_format: Optional[str] = None   # None = auto-detect
 # snapshot: Optional[str] = None       # VMware snapshot UID
 # disk: Optional[int] = None           # VMware virtual disk ID
-# multiprocess: bool = False
+# multiprocess: Optional[bool] = False
 # ignore_case: bool = False
 # fixed_strings: bool = False
 # out_mft: Optional[str] = None
