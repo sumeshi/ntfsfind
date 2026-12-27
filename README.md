@@ -13,11 +13,8 @@ an exported Master File Table (`$MFT`) without mounting the image. Search
 paths with a regular expression or a literal string, then narrow the
 results by size, date, deletion status or other file properties.
 
-Results describe names and metadata. To copy matching files or alternate
-data streams (ADS), pass the results to
-[ntfsdump](https://github.com/sumeshi/ntfsdump).
-
-[Usage](#usage) | [Options](#options) | [Examples](#examples) | [Parallel searches](#parallel-searches) | [VMware](#vmware-snapshots-and-disks) | [Python](#python-module)
+If you also want to extract matching files or alternate data streams
+(ADS), you can pipe the results to [ntfsdump](https://github.com/sumeshi/ntfsdump).
 
 ## Features
 
@@ -50,11 +47,7 @@ With Python 3.13 or later, you can also install from PyPI.
 python -m pip install ntfsfind
 ```
 
-The Bash examples assume `ntfsfind` is on your `PATH`. If you use the ZIP,
-substitute the path to the executable. In PowerShell, write wrapped commands
-on one line and remove the trailing backslash (`\`).
-
-The Python package also installs a compatible version of [ntfsdump](https://github.com/sumeshi/ntfsdump).
+Installing ntfsfind with pip also installs ntfsdump.
 
 ## Supported Input
 
@@ -291,10 +284,10 @@ If you see this error, check the export before using its results.
 
 #### Parallel Searches
 
-Starting with 3.4.1, the CLI automatically decides when to use extra
-processes for large, CPU-intensive regular expression searches. Simple
-queries, literal strings and searches with filters normally run in one
-process. All modes preserve the order of results.
+The CLI automatically decides when to use extra processes for large,
+CPU-intensive regular expression searches. Simple queries, literal strings
+and searches with filters normally run in one process. All modes preserve
+the order of results.
 
 ```sh
 # Let ntfsfind choose.
@@ -398,10 +391,37 @@ ntfsfind -e evtx ./HyperVM/Disk_0.avhdx
 
 #### Working with ntfsdump
 
-For standalone downloads, check that ntfsdump supports `--from-ntfsfind`.
-Use `--output-format ntfsdump` to send the entry number, sequence number,
-allocation state and stream name along with each path. This format cannot
-be combined with `--verbose`.
+By default, ntfsfind prints one path per line. You can pipe these paths
+directly to ntfsdump. For example, extract the current Windows event logs
+with `--allocated-only`.
+
+```sh
+ntfsfind --allocated-only --files-only --no-ads -e evtx image.raw \
+  | ntfsdump -o ./logs image.raw
+```
+
+Use the **same image, volume, disk and snapshot** in both commands.
+Leave `--verbose` off so that only paths reach ntfsdump.
+
+##### Selecting an Exact Record
+
+If a log was deleted and a new log took its place, both records can share
+the same path. A plain path would select the current file. To extract the
+deleted record, use `--output-format ntfsdump` with `--from-ntfsfind`.
+
+```sh
+ntfsfind --deleted-only --files-only --no-ads -e evtx \
+  --output-format ntfsdump image.raw \
+  | ntfsdump --from-ntfsfind -o ./deleted-logs image.raw
+```
+
+ntfsdump checks each reference before extraction. A mismatch or a missing
+stream stops extraction. Completed files remain in the output folder.
+Deleted data may already have been overwritten.
+
+To inspect a reference, run the search on its own. Each result includes
+the entry number, sequence number, allocation state and stream name along
+with the path. This format cannot be combined with `--verbose`.
 
 ```sh
 ntfsfind --allocated-only --files-only --output-format ntfsdump ntfs.raw '/file_1\.txt$'
@@ -411,38 +431,11 @@ ntfsfind --allocated-only --files-only --output-format ntfsdump ntfs.raw '/file_
 {"path": "/test_dir/file_1.txt", "entry_id": 52, "sequence": 1, "allocated": true, "stream_name": null}
 ```
 
-**A deleted path may now belong to a different file.** Use
-`--output-format ntfsdump` and `--from-ntfsfind` together so ntfsdump
-can check the identity of each match before extracting it.
-
-```sh
-ntfsfind --deleted-only --files-only --no-ads -e evtx \
-  --output-format ntfsdump image.raw \
-  | ntfsdump --from-ntfsfind -o ./deleted-logs image.raw
-```
-
-Use the **same image, volume, disk and snapshot** in both commands. The
-reference identifies the record and stream. The path supplies the output
-name. A mismatch or a missing stream stops extraction. Completed files
-remain in the output folder. Deleted data may already have been overwritten.
-
-To extract named data streams, use `--ads-only` in ntfsfind. To copy an
-entire folder, pass its path directly to ntfsdump. Keep `--verbose` off
-when piping results.
-
-For older versions that accept only plain paths, restrict the search to
-allocated files.
-
-```sh
-ntfsfind --allocated-only --files-only --no-ads image.raw '\.evtx$' \
-  | ntfsdump -o ./dump image.raw
-```
-
-The reference format accepts files and named data streams, including
-streams on directories. With `--no-ads`, other named attributes such as
-directory indexes can still match. A directory or a
-non-data attribute stops the search before any references are sent.
-Narrow the search to the files or streams you need.
+Use `--ads-only` to select named data streams, including streams on
+directories. With `--no-ads`, other named attributes such as directory
+indexes can still match. If a directory or a non-data attribute matches,
+ntfsfind stops before sending any references. To copy an entire folder,
+pass its path directly to ntfsdump.
 
 ### Python Module
 
