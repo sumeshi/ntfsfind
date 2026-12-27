@@ -547,7 +547,7 @@ You may obtain, modify, and rebuild them from their upstream sources in accordan
 #### Apache-2.0
 
 - [pytsk / pytsk3](https://github.com/py4n6/pytsk) — licensed under the [Apache License 2.0](https://www.apache.org/licenses/LICENSE-2.0).
-  - Bundled version: [`pytsk3==20260715`](https://pypi.org/project/pytsk3/20260715/)
+  - Bundled version: [`pytsk3==20261210`](https://pypi.org/project/pytsk3/20261210/)
   - License text: https://github.com/py4n6/pytsk/blob/master/LICENSE
 
 #### MIT

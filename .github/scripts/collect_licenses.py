@@ -220,9 +220,9 @@ REQUIRED_NOTICES = {
     name: {"COPYING", "COPYING.LESSER"}
     for name in ("libewf-python", "libvhdi-python", "libvmdk-python")
 }
-PYTSK3_VERSION = "20260715"
+PYTSK3_VERSION = "20261210"
 PYTSK3_TSK_VERSION = "4.15.0"
-PYTSK3_SDIST_SHA256 = "50825f97cb5b9bdf3119466104d78e9bef512dd0a0ce1615aea700ad2f457b8e"
+PYTSK3_SDIST_SHA256 = "281645da540a93ec67984493d701ea22c9647f675242a7415bbcde244d7b7255"
 SLEUTHKIT_ARCHIVE = {
     "url": "https://codeload.github.com/sleuthkit/sleuthkit/tar.gz/refs/tags/sleuthkit-4.15.0",
     "sha256": "4888ef54f9b404853712945218b3168696569db9167d7e01ec76e44b6c05c71c",

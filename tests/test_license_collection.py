@@ -125,8 +125,8 @@ def test_missing_python_license_blocks_release(collector, tmp_path, monkeypatch)
 
 def test_pytsk3_requires_every_sleuth_kit_and_talloc_notice(collector):
     required = [
-        "pytsk3-20260715.dist-info/licenses/LICENSE",
-        "pytsk3-20260715.dist-info/licenses/talloc/LICENSE",
+        "pytsk3-20261210.dist-info/licenses/LICENSE",
+        "pytsk3-20261210.dist-info/licenses/talloc/LICENSE",
         "sleuthkit/licenses/IBM-LICENSE",
         "sleuthkit/licenses/cpl1.0.txt",
         "sleuthkit/licenses/bsd.txt",
@@ -142,8 +142,8 @@ def test_pytsk3_collection_includes_pinned_native_license_catalog(
     dist = installed_distribution(
         tmp_path,
         {
-            "pytsk3-20260715.dist-info/licenses/LICENSE": b"Apache notice",
-            "pytsk3-20260715.dist-info/licenses/talloc/LICENSE": b"LGPL notice",
+            "pytsk3-20261210.dist-info/licenses/LICENSE": b"Apache notice",
+            "pytsk3-20261210.dist-info/licenses/talloc/LICENSE": b"LGPL notice",
         },
     )
     dist.version = collector.PYTSK3_VERSION
@@ -165,7 +165,7 @@ def test_pytsk3_collection_includes_pinned_native_license_catalog(
 
     output = tmp_path / "notices"
     record = collector.collect("pytsk3", output)
-    component = output / "pytsk3-20260715"
+    component = output / "pytsk3-20261210"
 
     assert record["native_component"]["version"] == "4.15.0"
     assert collector.notices_complete("pytsk3", record["notices"])
@@ -180,7 +180,7 @@ def test_pytsk3_collection_rejects_unexpected_sleuth_kit_version(
     collector, tmp_path, monkeypatch
 ):
     dist = installed_distribution(
-        tmp_path, {"pytsk3-20260715.dist-info/licenses/LICENSE": b"Apache notice"}
+        tmp_path, {"pytsk3-20261210.dist-info/licenses/LICENSE": b"Apache notice"}
     )
     dist.version = collector.PYTSK3_VERSION
     monkeypatch.setattr(collector, "distribution", lambda name: dist)

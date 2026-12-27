@@ -10,7 +10,7 @@ authors = [
 requires-python = ">=3.13"
 
 dependencies = [
-    "ntfsdump==3.4.0",
+    "ntfsdump==3.4.1",
     "mft==0.12.0",
 ]
 
