@@ -498,8 +498,12 @@ def main(argv: Optional[Iterable[str]] = None) -> int:
                 )
                 sys.stdout.buffer.flush()
             else:
-                # Search and reference validation have completed. Avoid a
-                # second full copy of the output while writing it to stdout.
+                # A Windows code page can reject a later path. Check it before
+                # emitting any matches, without joining the entire result set.
+                encoding = sys.stdout.encoding
+                if encoding and encoding != "utf-8":
+                    for line in found_records:
+                        line.encode(encoding, sys.stdout.errors or "strict")
                 sys.stdout.writelines(line + "\n" for line in found_records)
     except NtfsDumpError as exc:
         print(str(exc), file=sys.stderr)

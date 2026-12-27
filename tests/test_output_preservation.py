@@ -1,4 +1,4 @@
-"""CSV serialization must round-trip paths, including embedded separators."""
+"""Preserve search output across encodings and newline conventions."""
 
 import csv
 import io
@@ -10,6 +10,31 @@ import pytest
 from ntfsfind import cli
 from ntfsfind.output import render_csv
 from ntfsfind.record import Record
+
+
+def test_cli_encoding_error_leaves_no_partial_results(monkeypatch, capsys):
+    paths = ["/first.txt", "/snowman-\u2603.txt"]
+    monkeypatch.setattr(cli, "ntfsfind", lambda **kwargs: paths)
+    binary = io.BytesIO()
+    stdout = io.TextIOWrapper(binary, encoding="cp1252", newline="\r\n")
+    monkeypatch.setattr(cli.sys, "stdout", stdout)
+
+    assert cli.main(["image.raw", "."]) == 1
+    stdout.flush()
+    assert binary.getvalue() == b""
+    assert "encode" in capsys.readouterr().err
+
+
+def test_cli_preserves_encodable_windows_paths(monkeypatch):
+    paths = ["/first.txt", "/caf\u00e9.txt"]
+    monkeypatch.setattr(cli, "ntfsfind", lambda **kwargs: paths)
+    binary = io.BytesIO()
+    stdout = io.TextIOWrapper(binary, encoding="cp1252", newline="\r\n")
+    monkeypatch.setattr(cli.sys, "stdout", stdout)
+
+    assert cli.main(["image.raw", "."]) == 0
+    stdout.flush()
+    assert binary.getvalue() == b"/first.txt\r\n/caf\xe9.txt\r\n"
 
 
 @pytest.mark.parametrize("separator", ["\u2028", "\u2029", "\x85", "\r", "\n", "\r\n"])
