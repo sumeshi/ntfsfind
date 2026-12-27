@@ -393,9 +393,11 @@ def _merged_attributes(
     # one DATA attribute per name. Prefer VCN zero so a continuation
     # record cannot create a duplicate stream path or fake size.
     chosen: dict[tuple[Any, Any], Any] = {}
+    data_count = 0
     for attribute in base_attrs:
         if not _is_data_attribute(attribute):
             continue
+        data_count += 1
         key = (getattr(attribute, "type_code", None), getattr(attribute, "name", ""))
         current = chosen.get(key)
         if current is None:
@@ -407,6 +409,8 @@ def _merged_attributes(
         )
         if vcn == 0 and current_vcn != 0:
             chosen[key] = attribute
+    if len(chosen) == data_count:
+        return base_attrs, fallback
     merged = [
         attribute
         for attribute in base_attrs
@@ -501,11 +505,13 @@ def iter_records(
     attribute_list_values: dict[tuple[int, int], bytes] | None = None,
     raw_attribute_ids: dict[int, list[AttributeIdentity]] | None = None,
     lookup: AttributeLookup | None = None,
+    paths_only: bool = False,
 ) -> Iterator[Record]:
     """Index directories and extensions, then emit base records in MFT order.
 
     The native parser can replay its immutable input without retaining every
     file and attribute. Keep support for one-shot iterables used by callers.
+    Path searches can omit metadata that no filter or renderer will read.
     """
     if raw_attribute_ids is not None:
         lookup = raw_attribute_ids.get
@@ -559,69 +565,85 @@ def iter_records(
         allocated = "ALLOCATED" in tokens
         is_dir = "INDEX_PRESENT" in tokens or "SPECIAL_INDEX_PRESENT" in tokens
 
+        # Still decode SI and DATA on path searches so corrupt attributes
+        # raise the same parser errors. Avoid copying data and timestamps
+        # into Python objects when the caller only needs paths.
         si_content = _first_content(attributes, 16, "StandardInformation")
-        fn_content = _first_content(attributes, 48, "FileName")
-
+        streams = []
+        size = None
         ads = []
         for attribute in attributes:
-            if _is_data_attribute(attribute):
-                stream_name = getattr(attribute, "name", "")
-                if stream_name:
+            stream_name = getattr(attribute, "name", "")
+            if stream_name:
+                streams.append(attribute)
+                if not paths_only and _is_data_attribute(attribute):
                     ads.append(stream_name)
+            elif size is None and _is_data_attribute(attribute):
+                if paths_only:
+                    getattr(attribute, "attribute_content", None)
+                else:
+                    size = _data_size(attribute, default_vcn=0)
 
-        size = None
-        for attribute in attributes:
-            if _is_data_attribute(attribute) and not getattr(attribute, "name", None):
-                size = _data_size(attribute, default_vcn=0)
-                if size is not None:
-                    break
-        if size is None:
-            size = fallback
-        if size is None and fn_content is not None:
-            size = getattr(fn_content, "logical_size", None)
+        file_flags: tuple[str, ...] = ()
+        if not paths_only:
+            if size is None:
+                size = fallback
+            # _filename_paths decodes each link's own FILE_NAME. Only look
+            # up the first one separately when we need a legacy fallback.
+            if size is None or si_content is None:
+                first_name = _first_content(attributes, 48, "FileName")
+                if size is None:
+                    size = getattr(first_name, "logical_size", None)
+                if si_content is None and first_name is not None:
+                    file_flags = _flags_from(first_name, "flags")
+            if si_content is not None:
+                file_flags = _flags_from(si_content, "file_flags")
 
-        if si_content is not None:
-            file_flags = _flags_from(si_content, "file_flags")
-        elif fn_content is not None:
-            file_flags = _flags_from(fn_content, "flags")
-        else:
-            file_flags = ()
-
+        # The legacy ID fallback must never become a reference to $MFT.
+        sequence = getattr(entry, "sequence", None) if entry_id is not None else None
         for base_path, fn_content in _filename_paths(entry, attributes, parents):
-            base = Record(
-                path=base_path,
-                base_path=base_path,
-                entry_id=entry_id or 0,
-                # The legacy ID fallback must never become a reference to $MFT.
-                sequence=(
-                    getattr(entry, "sequence", None) if entry_id is not None else None
-                ),
-                allocated=allocated,
-                is_dir=is_dir,
-                size=size,
-                si_created=getattr(si_content, "created", None),
-                si_modified=getattr(si_content, "modified", None),
-                si_accessed=getattr(si_content, "accessed", None),
-                si_mft_modified=getattr(si_content, "mft_modified", None),
-                fn_created=getattr(fn_content, "created", None),
-                fn_modified=getattr(fn_content, "modified", None),
-                fn_accessed=getattr(fn_content, "accessed", None),
-                fn_mft_modified=getattr(fn_content, "mft_modified", None),
-                file_flags=file_flags,
-                ads=tuple(ads),
-                hard_link_count=getattr(entry, "hard_link_count", 0) or 0,
-            )
+            if paths_only:
+                base = Record(
+                    path=base_path,
+                    base_path=base_path,
+                    entry_id=entry_id or 0,
+                    sequence=sequence,
+                    allocated=allocated,
+                    is_dir=is_dir,
+                    size=size,
+                )
+            else:
+                base = Record(
+                    path=base_path,
+                    base_path=base_path,
+                    entry_id=entry_id or 0,
+                    sequence=sequence,
+                    allocated=allocated,
+                    is_dir=is_dir,
+                    size=size,
+                    si_created=getattr(si_content, "created", None),
+                    si_modified=getattr(si_content, "modified", None),
+                    si_accessed=getattr(si_content, "accessed", None),
+                    si_mft_modified=getattr(si_content, "mft_modified", None),
+                    fn_created=getattr(fn_content, "created", None),
+                    fn_modified=getattr(fn_content, "modified", None),
+                    fn_accessed=getattr(fn_content, "accessed", None),
+                    fn_mft_modified=getattr(fn_content, "mft_modified", None),
+                    file_flags=file_flags,
+                    ads=tuple(ads),
+                    hard_link_count=getattr(entry, "hard_link_count", 0) or 0,
+                )
 
             yield base
 
-            for attribute in attributes:
-                stream_name = getattr(attribute, "name", "")
-                if not stream_name:
-                    continue
+            for attribute in streams:
+                stream_name = attribute.name
+                if paths_only:
+                    getattr(attribute, "attribute_content", None)
                 yield replace(
                     base,
                     path=f"{base_path}:{stream_name}",
                     stream_name=stream_name,
                     is_data_stream=_is_data_attribute(attribute),
-                    size=_data_size(attribute),
+                    size=None if paths_only else _data_size(attribute),
                 )

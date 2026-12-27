@@ -3,7 +3,6 @@ import json
 import re
 import subprocess
 import sys
-from concurrent.futures import ProcessPoolExecutor
 
 import pytest
 
@@ -167,15 +166,16 @@ def test_real_cli_accepts_empty_regex_and_still_requires_a_query_or_action(
     "kwargs",
     [
         dict(path="/test_dir", extension="txt", output_format="json"),
+        dict(size="6", extension="txt", output_format="ntfsdump"),
+        dict(ads_only=True, output_format="text"),
         dict(search_query=r"/file_\d+\.txt$", output_format="json"),
     ],
 )
 def test_real_multiprocess_matches_single_process(ntfs_sample, monkeypatch, kwargs):
     # Use the real executor and native MFT parser, with two actual child workers.
     # This catches serialization/start-method issues hidden by executor doubles.
-    monkeypatch.setattr(
-        core, "ProcessPoolExecutor", lambda: ProcessPoolExecutor(max_workers=2)
-    )
+    monkeypatch.setattr(core.os, "process_cpu_count", lambda: 2)
+    monkeypatch.setattr(core, "_BATCH_SIZE", 7)
     single = core.ntfsfind(ntfs_sample, **kwargs)
     parallel = core.ntfsfind(ntfs_sample, multiprocess=True, **kwargs)
     assert single

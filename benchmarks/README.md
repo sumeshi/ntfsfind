@@ -1,5 +1,9 @@
 # Search benchmarks for 3.4.1
 
+These results cover the initial 3.4.1 implementation at `c999ba6`.
+See [parallel search measurements](pipeline.md) for the current batching
+policy, metadata shortcuts and comparison against that revision.
+
 The comparison uses the locked dependencies of each revision, including
 mft 0.10.0 → 0.12.0. Both use the published ntfsdump 3.4.0. Each pair shows
 3.4.0 → 3.4.1, with the median of three fresh processes per version and case.
@@ -39,7 +43,7 @@ overcount shared pages. CPU includes the parent and child processes.
 
 The default remains single process. For these simple predicates, sending
 work to a pool costs extra memory and offers no consistent speed advantage.
-The optional pool keeps the 10,000-item chunk size and limits each batch
+At this revision the optional pool used the 10,000-item chunk size and limited each batch
 to 40,000 records. Regex-only searches send paths. Metadata filters send
 records. Both return only match flags and preserve input order.
 
@@ -82,7 +86,7 @@ and the output SHA-256 was
 
 ## Reproduction
 
-From this checkout, use the verified [test sample](https://github.com/msuhanov/ntfs-samples/blob/master/ntfs.tgz)
+From a checkout of `c999ba6`, use the verified [test sample](https://github.com/msuhanov/ntfs-samples/blob/master/ntfs.tgz)
 extracted as a sparse `ntfs.raw`. The archive SHA-256 is
 `06d69d832f911bd3e09b8331d8d48e1d44a0ad82fdf034addf7d14811ed57db0`.
 Use a new destination for the exported MFT. Adjust CPU affinity to your host.

@@ -102,7 +102,7 @@ vm.vmsd
 - `--ads-only` / `--no-ads`: Restrict to records with or without alternate data streams (mutually exclusive).
 - `--attributes`: Comma-separated `FILE_ATTRIBUTE_*` names such as `hidden,system,readonly`; all listed attributes must be present (AND).
 - `--output-format`: `text` (one path per line by default), `json` (JSON Lines), `csv`, `table` (human-readable, sorted by entry id), or `ntfsdump` (MFT references for extraction).
-- `--multiprocess`, `-m`: Run filters and regex matching in worker processes. For simple searches the default single process usually uses less memory and finishes sooner.
+- `--multiprocess`, `-m`: Parse the next batch while workers match earlier records. Matching preserves record order before formatting. Simple searches usually finish sooner in the default single process.
 - `--verbose`, `-v`: Show backend progress lines (e.g. `[analyze] ...`) on stdout. Suppressed by default because ntfsfind's stdout is consumed as a path list when piped into `ntfsdump`; only use `--verbose` when you are reading the output yourself.
 - `--out-mft`: Export the parsed `$MFT` raw bytes to a new file path. Existing files are never overwritten.
 
@@ -342,7 +342,8 @@ for record in records:
 Install Python 3.13 or 3.14 and `uv==0.13.9`, then run `uv sync --locked` and
 `uv run --locked pytest`. Linux source builds require a C compiler and Python
 development headers. The tests download and verify a small public NTFS sample.
-See the [search benchmarks](benchmarks/README.md) for timings, peak memory use and reproduction steps.
+See the [search benchmarks](benchmarks/README.md) and [parallel search measurements](benchmarks/pipeline.md)
+for timings, peak memory use and reproduction steps.
 
 When updating both projects, release ntfsdump first. Once its wheel and
 source distribution are available on PyPI, update the exact version in
@@ -359,12 +360,16 @@ The current directory is mounted at `/data`; the image keeps its own dependencie
 at `/app/.venv`. Pass `--output /data/dump` to ntfsdump to retain extracted files.
 
 Releases are triggered by an explicit `v<version>` tag matching
-`src/ntfsfind/__about__.py`. Tests for Python 3.13 and 3.14, both Windows and Linux
-binary builds, and the Python package build must all pass before publication.
+`src/ntfsfind/__about__.py`. After version validation, the tests, Windows and Linux
+binary builds, and Python package build run in parallel. Publication requires
+every job to pass, including the Python 3.13 and 3.14 tests.
+Source or build changes on `master` also run the binary builds to populate
+the compiler caches for future tags. Branch builds never publish artifacts.
 The release workflow uses the repository's `PYPI_TOKEN` secret for PyPI and
 attaches versioned dependency license notices to both binary archives.
-For the Rust dependencies of `mft`, the collector verifies every registry crate
-against its source `Cargo.lock` checksum and preserves original notice paths.
+For the Rust dependencies of `mft`, the collector downloads up to four
+registry crates at once. It verifies each checksum against `Cargo.lock` and
+writes notices in lockfile order with their original paths.
 The license manifest records each crate and any explicitly supported exception
 for an archive that omits its license text; unhandled omissions fail the build.
 

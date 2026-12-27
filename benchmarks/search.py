@@ -31,6 +31,10 @@ def main():
         "miss": r"\.missing$",
         "regex": r"^/test_dir/file_\d+\.txt$",
     }.get(case, ".")
+    if case == "alternatives":
+        # A large filename list makes matching expensive relative to parsing.
+        numbers = "|".join(str(i) for i in range(8192, 0, -1))
+        query = rf"^/test_dir/file_(?:{numbers})\.txt$"
     filters = (
         core.build_filters(extension="txt", size="6", created="<=2020-07-25")
         if case == "filter"
@@ -38,7 +42,9 @@ def main():
     )
     fmt = case if case in ("json", "csv") else "text"
 
-    if chunk:
+    if chunk and hasattr(core, "_BATCH_SIZE"):
+        core._BATCH_SIZE = chunk
+    elif chunk:  # Reproduce the older executor.map implementation.
 
         class Pool(core.ProcessPoolExecutor):
             def map(self, fn, *iterables, timeout=None, chunksize=1):

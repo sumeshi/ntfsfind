@@ -2,6 +2,7 @@ import json
 import pickle
 import re
 import concurrent.futures.process as process_pool
+from concurrent.futures import Future
 from types import SimpleNamespace
 
 import pytest
@@ -199,7 +200,6 @@ def _make_fake_parser(entries):
 
 
 class FakeExecutorRecorder:
-    last_chunksize = None
     last_max_workers = None
 
     def __init__(self, max_workers=None):
@@ -211,9 +211,10 @@ class FakeExecutorRecorder:
     def __exit__(self, *exc_info):
         return False
 
-    def map(self, func, iterable, chunksize=1):
-        FakeExecutorRecorder.last_chunksize = chunksize
-        return map(func, iterable)
+    def submit(self, func, *args):
+        future = Future()
+        future.set_result(func(*args))
+        return future
 
 
 def test_find_records_applies_filters_single(monkeypatch):
@@ -222,6 +223,16 @@ def test_find_records_applies_filters_single(monkeypatch):
     filters = filters_module.build_filters(extension="exe")
 
     assert core.find_records(TEST_MFT, None, False, filters=filters) == ["/a/b/c.exe"]
+
+
+@pytest.mark.parametrize("multiprocess", [False, True])
+def test_one_shot_filters_apply_to_every_record(monkeypatch, multiprocess):
+    entries = [FakeEntry("a.txt"), FakeEntry("b.exe"), FakeEntry("c.txt")]
+    monkeypatch.setattr(core, "PyMftParser", _make_fake_parser(entries))
+    monkeypatch.setattr(core, "ProcessPoolExecutor", FakeExecutorRecorder)
+    monkeypatch.setattr(core, "_BATCH_SIZE", 1)
+    filters = iter(filters_module.build_filters(extension="exe"))
+    assert core.find_records(TEST_MFT, None, multiprocess, filters) == ["/b.exe"]
 
 
 def test_find_records_multiprocess_matches_single(monkeypatch):
@@ -239,7 +250,7 @@ def test_find_records_multiprocess_matches_single(monkeypatch):
 
     assert single == ["/a/b/c.exe", "/x/y/z.exe"]
     assert multi == single
-    assert FakeExecutorRecorder.last_chunksize == 10000
+    assert 1 <= FakeExecutorRecorder.last_max_workers <= 8
 
 
 def test_multiprocess_uses_windows_worker_limit_on_large_hosts(monkeypatch):
@@ -252,7 +263,7 @@ def test_multiprocess_uses_windows_worker_limit_on_large_hosts(monkeypatch):
 
     def windows_executor(*args, **kwargs):
         with real_executor(*args, **kwargs) as executor:
-            assert executor._max_workers == 61
+            assert executor._max_workers == 8
         return FakeExecutorRecorder()
 
     monkeypatch.setattr(core, "ProcessPoolExecutor", windows_executor)
@@ -362,27 +373,161 @@ def test_find_records_combines_pattern_and_filters(monkeypatch):
     ]
 
 
-def test_regex_pool_sends_only_paths_and_keeps_order_between_batches(monkeypatch):
-    batches = []
-
-    class PathExecutor(FakeExecutorRecorder):
-        def map(self, func, iterable, chunksize=1):
-            paths = list(iterable)
-            assert all(isinstance(path, str) for path in paths)
-            batches.append(len(paths))
-            return map(func, paths)
-
-    monkeypatch.setattr(core, "ProcessPoolExecutor", PathExecutor)
+def test_regex_pool_pipelines_paths_with_bounded_ordered_results(monkeypatch):
+    pending = []
+    consumed = []
     first = Record("/first", "/first", 42, True, False, 1)
     last = Record("/last", "/last", 43, True, False, 1)
     skipped = Record("/skip", "/skip", 44, True, False, 1)
-    records = [first] + [skipped] * 39999 + [last]
 
-    matches = core._matching_records(records, (), re.compile("first|last"), True)
+    class PathExecutor(FakeExecutorRecorder):
+        def submit(self, func, paths, pattern):
+            assert all(isinstance(path, str) for path in paths)
+            future = Future()
+            pending.append(future)
+            if len(pending) == 1:
+                assert paths == ("/first", "/skip")
+            else:
+                future.set_result(func(paths, pattern))
+                if len(pending) == 2:
+                    # The second batch finishes first.
+                    pending[0].set_result(b"\x01\x00")
+            return future
+
+    def records():
+        for i, record in enumerate((first, skipped, first, skipped, last)):
+            if i == 2:
+                assert len(pending) == 1 and not pending[0].done()
+            consumed.append(record)
+            yield record
+
+    monkeypatch.setattr(core, "ProcessPoolExecutor", PathExecutor)
+    monkeypatch.setattr(core, "_BATCH_SIZE", 2)
+    monkeypatch.setattr(core.os, "process_cpu_count", lambda: None)
+    matches = core._matching_records(records(), (), re.compile("first|last"), True)
     assert next(matches) is first
-    assert batches == [40000]
-    assert list(matches) == [last]
-    assert batches == [40000, 1]
+    assert FakeExecutorRecorder.last_max_workers == 1
+    assert len(consumed) == 4
+    assert list(matches) == [first, last]
+    assert len(pending) == 3
+
+
+@pytest.mark.parametrize("failure", ["worker", "parser", "close", "renderer"])
+def test_pool_cancels_queued_batches_on_early_exit(monkeypatch, failure):
+    futures = []
+    record = Record("/path", "/path", 42, True, True, 1, sequence=1)
+
+    class Executor(FakeExecutorRecorder):
+        def submit(self, func, *args):
+            future = Future()
+            futures.append(future)
+            if len(futures) == 1:
+                if failure == "worker":
+                    future.set_exception(ValueError("worker failed"))
+                elif failure in ("close", "renderer"):
+                    future.set_result(func(*args))
+            return future
+
+    def records():
+        yield record
+        if failure == "parser":
+            raise ValueError("parser failed")
+        yield record
+
+    monkeypatch.setattr(core, "_BATCH_SIZE", 1)
+    monkeypatch.setattr(core, "ProcessPoolExecutor", Executor)
+    if failure == "renderer":
+        monkeypatch.setattr(core, "PyMftParser", _make_fake_parser([]))
+        monkeypatch.setattr(core, "iter_records", lambda *a, **kw: records())
+        with pytest.raises(NtfsDumpError, match="Cannot extract a directory") as error:
+            core.find_records(TEST_MFT, None, True, output_format="ntfsdump")
+        # The renderer traceback still references the suspended generator.
+        assert error.traceback
+    else:
+        matches = core._matching_records(records(), (), None, True)
+        if failure == "close":
+            assert next(matches) is record
+            matches.close()
+        else:
+            with pytest.raises(ValueError, match=f"{failure} failed"):
+                list(matches)
+    assert futures[-1].cancelled()
+
+
+@pytest.mark.parametrize("output_format", ["text", "ntfsdump"])
+def test_path_search_omits_unused_metadata_but_keeps_stream_identity(
+    monkeypatch, output_format
+):
+    class Unused:
+        def __getattr__(self, name):
+            raise AssertionError(f"Unexpected metadata access: {name}")
+
+    entry = FakeEntry(
+        "folder/a.txt",
+        [
+            SimpleNamespace(type_code=16, attribute_content=Unused()),
+            SimpleNamespace(type_code=128, name="", attribute_content=Unused()),
+            SimpleNamespace(type_code=128, name="ads", attribute_content=Unused()),
+        ],
+    )
+    entry.entry_id = 42
+    entry.sequence = 3
+    entry.flags = 1
+    monkeypatch.setattr(core, "PyMftParser", _make_fake_parser([entry]))
+    filters = core.build_filters(
+        extension="txt",
+        path="/folder",
+        allocated_only=True,
+        files_only=True,
+        ads_only=True,
+    )
+    lines = core.find_records(TEST_MFT, None, False, filters, output_format)
+    if output_format == "text":
+        assert lines == ["/folder/a.txt:ads"]
+    else:
+        assert [json.loads(line) for line in lines] == [
+            dict(
+                path="/folder/a.txt:ads",
+                entry_id=42,
+                sequence=3,
+                allocated=True,
+                stream_name="ads",
+            )
+        ]
+
+
+def test_predicate_subclasses_get_all_metadata_even_for_text(monkeypatch):
+    class CustomFilter(filters_module.ExtensionFilter):
+        def __call__(self, record):
+            return super().__call__(record) and record.size == 3
+
+    entry = FakeEntry(
+        "a.txt",
+        [
+            SimpleNamespace(
+                type_code=128, name="", attribute_content=SimpleNamespace(data=b"abc")
+            )
+        ],
+    )
+    monkeypatch.setattr(core, "PyMftParser", _make_fake_parser([entry]))
+    filters = [CustomFilter(frozenset({"txt"}))]
+    assert core.find_records(TEST_MFT, None, False, filters) == ["/a.txt"]
+
+
+@pytest.mark.parametrize(("code", "stream"), [(16, ""), (128, ""), (128, "ads")])
+def test_path_search_keeps_attribute_decode_errors(monkeypatch, code, stream):
+    class CorruptAttribute:
+        type_code = code
+        name = stream
+
+        @property
+        def attribute_content(self):
+            raise NtfsDumpError("Damaged attribute")
+
+    entry = FakeEntry("a.txt", [CorruptAttribute()])
+    monkeypatch.setattr(core, "PyMftParser", _make_fake_parser([entry]))
+    with pytest.raises(NtfsDumpError, match="Damaged attribute"):
+        core.find_records(TEST_MFT, re.compile("missing"), False)
 
 
 def test_late_search_error_does_not_publish_deleted_text_warning(monkeypatch):

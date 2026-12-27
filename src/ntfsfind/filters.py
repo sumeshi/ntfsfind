@@ -1,5 +1,5 @@
 from dataclasses import dataclass
-from typing import Callable, List
+from typing import Callable, Iterable, List
 
 from ntfsfind.parsers import SizePredicate, TimePredicate, parse_size, parse_time
 from ntfsfind.record import Record
@@ -153,6 +153,18 @@ class AttributeFilter:
 
     def __call__(self, record: Record) -> bool:
         return self.required <= set(record.file_flags)
+
+
+def paths_only_filters(filters: Iterable[Callable[[Record], bool]]) -> bool:
+    """Unknown predicates, including subclasses, must see complete records."""
+    supported = (
+        ExtensionFilter,
+        PathPrefixFilter,
+        AllocationFilter,
+        TypeFilter,
+        AdsFilter,
+    )
+    return all(type(predicate) in supported for predicate in filters)
 
 
 def build_filters(

@@ -154,7 +154,10 @@ def create_parser() -> argparse.ArgumentParser:
         help="interpret search_query as a fixed string, not a regular expression.",
     )
     parser.add_argument(
-        "--multiprocess", "-m", action="store_true", help="flag to run multiprocessing."
+        "--multiprocess",
+        "-m",
+        action="store_true",
+        help="match in worker processes while reading the next batch of records.",
     )
     parser.add_argument(
         "--verbose",
