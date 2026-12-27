@@ -17,10 +17,16 @@ jobs:
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: '3.13'
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: '0.13.9'
+          require-checksums: true
+          python-version: '3.13'
+          cache-dependency-glob: uv.lock
+          prune-cache: true
+          save-cache: ${{ github.event_name == 'push' && github.ref_type == 'branch' }}
       - name: Install locked dependencies
-        run: |
-          python -m pip install uv==0.13.9
-          uv sync --locked
+        run: uv sync --locked
       - name: Collect dependency license notices
         run: uv run --locked python .github/scripts/collect_licenses.py ntfsfind dist/third-party-licenses
   pytest:
@@ -33,10 +39,16 @@ jobs:
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: ${{ matrix.python-version }}
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: '0.13.9'
+          require-checksums: true
+          python-version: ${{ matrix.python-version }}
+          cache-dependency-glob: uv.lock
+          prune-cache: true
+          save-cache: ${{ github.event_name == 'push' && github.ref_type == 'branch' }}
       - name: Install locked dependencies
-        run: |
-          python -m pip install uv==0.13.9
-          uv sync --locked
+        run: uv sync --locked
       - name: Check source formatting, lint and types
         run: |
           uv run --locked black --check --workers 1 src
