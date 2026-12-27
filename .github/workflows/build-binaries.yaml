@@ -61,19 +61,21 @@ jobs:
           # objects only within the same toolchain and dependency set.
           key: nuitka-${{ matrix.os }}-${{ runner.arch }}-${{ steps.python.outputs.python-version }}-${{ hashFiles('uv.lock', '.github/workflows/build-binaries.yaml') }}-${{ hashFiles('src/**/*.py', 'pyproject.toml') }}
           restore-keys: nuitka-${{ matrix.os }}-${{ runner.arch }}-${{ steps.python.outputs.python-version }}-${{ hashFiles('uv.lock', '.github/workflows/build-binaries.yaml') }}-
+      # The CLI uses -m for multiprocessing. Nuitka otherwise intercepts
+      # a leading -m as an attempt to launch a Python module.
       - name: Build standalone binary
         env:
           NUITKA_CACHE_DIR_CCACHE: ${{ runner.temp }}/nuitka-objects
           NUITKA_CACHE_DIR_CLCACHE: ${{ runner.temp }}/nuitka-objects
         run: >-
           uv run --locked python -m nuitka ${{ matrix.compiler }}
-          --standalone --onefile --follow-imports
+          --standalone --onefile --follow-imports --no-deployment-flag=self-execution
           --include-distribution-metadata=ntfsfind -o ntfsfind${{ matrix.extension }}
           --output-dir=dist --assume-yes-for-downloads src/ntfsfind/cli.py
       - name: Verify binary
         shell: bash
         run: |
-          dist/ntfsfind${{ matrix.extension }} --help
+          dist/ntfsfind${{ matrix.extension }} -m --help
           dist/ntfsfind${{ matrix.extension }} --version
       - name: Save verified compiler objects on the default branch
         if: github.ref == 'refs/heads/master' && steps.objects.outputs.cache-hit != 'true'
